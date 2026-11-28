@@ -12,6 +12,10 @@
 - Excel 표를 Markdown으로 복사할 때 셀 링크를 보존한다. Word 문서의 제목·목록·링크·표를 Obsidian에 붙여넣을 때 구조를 유지한다.
 - Excel 한 칸·한 행·한 열은 자동 변환을 건너뛰고 클립보드의 원본 값을 유지한다.
 - Excel에서 복사 직후 Obsidian에 붙여넣으면 빈 헤더 행이 생길 수 있다. 메뉴바에 변환 완료 체크 표시가 뜬 뒤 붙여넣으면 된다.
+- GitHub에 태그 `v0.6.4`(소스 `5ed8ead`)로 macOS 빌드 0.6.10를 공개했다. Developer ID 서명·Apple 공증을 마친 DMG와 ZIP, SHA-256 목록을 공개 URL에서 다시 받아 검증했다. Latest DMG 고정 링크도 같은 파일을 제공한다.
+- Mac App Store 패키지의 서명·프로비저닝·앱 모듈 17개와 Apple 업로드 검증을 통과했다. 빌드 0.6.10의 처리 상태는 VALID이며 TestFlight 내부 그룹 22에서 확인했다. 한·영 업데이트 안내를 등록하고 심사 제출을 확인했다. 제출 직후 상태는 `WAITING_FOR_REVIEW`이고 승인 후 자동 공개다. 제출 중 Apple이 요구한 연령 등급 항목에서 소셜 미디어·연령 제한 소셜 미디어·위치 공유·데이트 기능은 모두 없음으로 등록하고 기존 응답도 다시 확인했다.
+- 배포 소스에서 macOS 단위 테스트 290개와 변환·설정 검사 86개를 통과했다. iMac에서 GitHub 공개 DMG를 내려받아 Excel·Obsidian으로 검사했다. 변환 완료 후 기본 표·특수문자 표·링크 표의 저장 내용과 읽기 화면이 일치했고, 한 칸·한 행·한 열은 클립보드의 원래 값을 유지했다. 기본 표를 43ms 뒤에 바로 붙인 1회는 원본 HTML에서 빈 헤더가 생겼다. Obsidian 플러그인은 사용하지 않았다.
+- 근거 파일은 `outputs/releases/20261128-macos-0.6.4/`의 `public-verification.json`, `app-store-submitted.json`, `imac-public.json`, `release064-rendered.json`에 있다.
 
 ### 2026-11-28 — iMac에서 Excel 표를 복사 직후 Obsidian에 붙여넣기
 
