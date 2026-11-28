@@ -28,6 +28,24 @@ if sys.platform == "darwin":
 
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS HTML importer")
 class MarkdownHtmlEncodingTests(unittest.TestCase):
+    def test_adjacent_tables_are_separate_markdown_blocks(self):
+        sales = "<table><tr><td>매출</td><td>분기</td></tr><tr><td>100</td><td>봄</td></tr></table>"
+        costs = "<table><tr><td>비용</td><td>분기</td></tr><tr><td>40</td><td>여름</td></tr></table>"
+        expected = (
+            "| 매출 | 분기 |\n| --- | --- |\n| 100 | 봄 |\n\n"
+            "| 비용 | 분기 |\n| --- | --- |\n| 40 | 여름 |"
+        )
+        for separator in ("", "<p><br></p>"):
+            with self.subTest(separator=separator):
+                html = (
+                    '<html xmlns:o="urn:schemas-microsoft-com:office:office">'
+                    f"<body>{sales}{separator}{costs}</body></html>"
+                )
+                update = TabledownApp._converted_clipboard(None, {"html": html})
+                self.assertEqual(update["markdown"].strip(), expected)
+                self.assertEqual(update["text"], update["markdown"])
+                self.assertTrue(HTML_TYPES.isdisjoint(update["drop_types"]))
+
     def test_browser_markdown_keeps_original_html_and_native_formats(self):
         from tablemark.web_clipboard import MAC_WEB_CUSTOM_TYPE, with_markdown
         html = '<table>\r\n <tr><td>항목</td><td>값</td></tr>\r\n <tr><td>A</td><td>한글 🙂</td></tr>\r\n</table>'

@@ -41,6 +41,10 @@ def html_table_to_markdown(
     if not table:
         raise ValueError("HTML에 <table>이 없습니다")
 
+    return _table_to_markdown(table, fill_merged_headers, preserve_layout=preserve_layout)
+
+
+def _table_to_markdown(table, fill_merged_headers: bool, *, preserve_layout: bool = False) -> str:
     rows = _table_to_grid(table, preserve_layout=preserve_layout)
 
     if not rows:
@@ -626,6 +630,20 @@ def html_has_content_outside_table(html: str) -> bool:
     for table in soup.find_all("table"):
         table.decompose()
     return bool(soup.get_text(strip=True))
+
+
+def bare_tables_to_markdown(html: str, fill_merged_headers: bool = False) -> str | None:
+    """Render independent tables in order. A lone spreadsheet selection must be at least 2×2."""
+    soup = BeautifulSoup(html, "html.parser")
+    tables = [table for table in soup.find_all("table") if table.find_parent("table") is None]
+    try:
+        blocks = [_table_to_markdown(table, fill_merged_headers) for table in tables]
+    except ValueError:
+        # Keep the original clipboard if any table cannot be represented.
+        return None
+    if len(blocks) == 1 and not is_auto_table_markdown(blocks[0]):
+        return None
+    return "\n\n".join(blocks) or None
 
 
 # Word/Outlook HTML declares this namespace. Office tables have no header

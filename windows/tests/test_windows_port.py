@@ -139,6 +139,27 @@ class WindowsPortTests(unittest.TestCase):
         self.assertIn("| 마르고 | 닳도록 |", result["text"])
         self.assertNotIn(CF_HTML_FORMAT_NAME, result["drop_formats"])
 
+    def test_adjacent_cf_html_tables_preserve_every_table(self):
+        small = "<div><table><tr><td>요약</td></tr></table></div>"
+        second = "<section>" + HTML_BASIC + "</section>"
+        third = (
+            '<table><tr><td>링크</td></tr>'
+            '<tr><td><a href="https://example.test">원본</a></td></tr></table>'
+        )
+        expected = "\n\n".join((
+            "| 요약 |\n| --- |",
+            MARKDOWN_BASIC,
+            "| 링크 |\n| --- |\n| [원본](https://example.test) |",
+        ))
+        for separator in ("", "<p>&nbsp;</p>"):
+            with self.subTest(separator=separator):
+                html = extract_cf_html(build_cf_html(separator.join((small, second, third))))
+                update = converted_clipboard({"html": html})
+                self.assertIsNotNone(update)
+                self.assertEqual(update["markdown"].strip(), expected)
+                self.assertEqual(update["text"], update["markdown"])
+                self.assertNotIn(CF_HTML_FORMAT_NAME, update["drop_formats"])
+
     def test_single_excel_cell_row_or_column_is_left_untouched(self):
         # One cell, row or column is a value to paste (an order number, a list
         # of e-mails), not a table — the clipboard must stay as Excel wrote it.

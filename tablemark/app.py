@@ -25,12 +25,12 @@ from .converter.formula_export import (
 )
 from .converter.html_to_md import (
     MultipleTablesError,
+    bare_tables_to_markdown,
     convert_document_tables,
     forward_fill_key_columns,
     html_has_content_outside_table,
     html_table_to_markdown,
     html_table_to_model,
-    is_auto_table_markdown,
     office_document_markdown,
 )
 from .converter.md_to_tsv import (
@@ -979,9 +979,8 @@ class TabledownApp(rumps.App):
             # gets Markdown; Excel/Word reading HTML still paste a real table, so
             # one copy works for every destination (same rule as web tables and
             # documents). Only RENDERED image formats are dropped, never HTML.
-            markdown = html_table_to_markdown(html, fill)
-            # One cell, row or column is a value to paste, not a table.
-            if not is_auto_table_markdown(markdown):
+            markdown = bare_tables_to_markdown(html, fill)
+            if markdown is None:
                 return None
             if text.strip() == markdown.strip():
                 return None

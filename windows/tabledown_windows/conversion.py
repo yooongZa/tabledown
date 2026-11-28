@@ -10,10 +10,9 @@ native spreadsheet formats — so leaving HTML out of the drop set keeps it.
 from __future__ import annotations
 
 from tablemark.converter.html_to_md import (
+    bare_tables_to_markdown,
     convert_document_tables,
     html_has_content_outside_table,
-    html_table_to_markdown,
-    is_auto_table_markdown,
     office_document_markdown,
 )
 from tablemark.converter.md_to_tsv import is_markdown_table, markdown_table_to_html
@@ -98,9 +97,8 @@ def converted_clipboard(content: dict, fill_blanks: bool = False) -> dict | None
         # A bare Excel/Sheets table: Markdown into the text slot, KEEP the HTML
         # <table> so one copy works for every destination. Only rendered images
         # are dropped — never the HTML (invariant 3, unified in 0.2.4).
-        markdown = html_table_to_markdown(html, fill_blanks)
-        # One cell, row or column is a value to paste, not a table.
-        if not is_auto_table_markdown(markdown):
+        markdown = bare_tables_to_markdown(html, fill_blanks)
+        if markdown is None:
             return None
         if text.strip() == markdown.strip():
             return None
