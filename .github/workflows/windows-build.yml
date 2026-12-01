@@ -27,20 +27,21 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m venv windows/.venv
           windows/.venv/Scripts/python -m pip install --upgrade pip
-          windows/.venv/Scripts/pip install -r windows/requirements.txt
+          windows/.venv/Scripts/pip install -r windows/requirements.txt -r requirements-test.txt
 
       - name: Run Windows test suite (the tray tests skipped on non-Windows)
         shell: pwsh
         working-directory: windows/tests
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          ..\.venv\Scripts\python -m unittest test_windows_port test_windows_table -v
+          ..\.venv\Scripts\python -m unittest test_windows_port test_windows_table test_windows_properties -v
 
       - name: Run shared conversion and formula export tests
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           windows/.venv/Scripts/python -m unittest tests.test_markdown_roundtrip tests.test_formula_export tests.test_formula_ai_export -v
+          windows/.venv/Scripts/python -m unittest discover -s tests -p "test_*_properties.py" -v
 
       - name: Build self-signed MSIX (also runs PyInstaller onedir)
         shell: pwsh

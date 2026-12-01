@@ -24,16 +24,17 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m venv windows/.venv
           windows/.venv/Scripts/python -m pip install --upgrade pip
-          windows/.venv/Scripts/pip install -r windows/requirements.txt
+          windows/.venv/Scripts/pip install -r windows/requirements.txt -r requirements-test.txt
 
       - name: Run Windows and shared regression tests
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           Push-Location windows/tests
-          try { ../.venv/Scripts/python -m unittest test_windows_port test_windows_table -v }
+          try { ../.venv/Scripts/python -m unittest test_windows_port test_windows_table test_windows_properties -v }
           finally { Pop-Location }
           windows/.venv/Scripts/python -m unittest tests.test_markdown_roundtrip tests.test_formula_export tests.test_formula_ai_export -v
+          windows/.venv/Scripts/python -m unittest discover -s tests -p "test_*_properties.py" -v
 
       - name: Build unsigned MSIX with the existing Store identity
         shell: pwsh

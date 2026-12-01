@@ -23,7 +23,6 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = ROOT / "windows"
 DIST = WINDOWS / "dist"
-sys.path[:0] = [str(WINDOWS), str(ROOT)]
 
 
 def sha(data: bytes) -> str:
@@ -50,18 +49,58 @@ def wait_for(predicate, message, process=None, timeout=20):
     raise AssertionError(message)
 
 
+def artifact_checksums(portable, msix, *, store):
+    artifacts = [portable, msix]
+    if not store:
+        artifacts.append(msix.parent / "Tabledown-dev.cer")
+    return {p.name: {"sha256": sha(p.read_bytes()), "bytes": p.stat().st_size} for p in artifacts}
+
+
+def wait_for_conversion(message, process):
+    from tabledown_windows.win_clipboard import has_generated_marker
+    wait_for(has_generated_marker, message, process)
+
+
+def verify_bundled_sources(pyz, root):
+    """Check every shipped project module against this checkout, including shared Excel readers."""
+    modules = {}
+    shared = ("excel_table.py", "excel_formula.py", "web_clipboard.py")
+    groups = [
+        ("tabledown_windows", (root / "windows" / "tabledown_windows").glob("*.py")),
+        ("tablemark.converter", (root / "tablemark" / "converter").glob("*.py")),
+        ("tablemark", (root / "tablemark" / filename for filename in shared)),
+    ]
+    for package, sources in groups:
+        for source in sources:
+            name = package if source.stem == "__init__" else package + "." + source.stem
+            data = source.read_bytes()
+            expected = compile(data, str(source), "exec", dont_inherit=True, optimize=0)
+            assert normalized(pyz.extract(name)) == normalized(expected), name
+            modules[name] = sha(data)
+    return modules
+
+
+def verify_startup(logs, process):
+    wait_for(lambda: "windows Excel formula hotkey registered" in logs(), "Packaged app did not start", process)
+    assert "windows global hotkey registered" in logs()
+    # This log is emitted after the frozen WinRT import succeeded;
+    # unpackaged EXEs are expected to have no StartupTask identity.
+    assert "StartupTask unavailable: [WinError -2147023728]" in logs()
+
+
 def verify():
     assert sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
     parser = argparse.ArgumentParser()
     parser.add_argument("--store", action="store_true", help="Verify the unsigned Microsoft Store submission package")
     args = parser.parse_args()
+    sys.path[:0] = [str(WINDOWS), str(ROOT)]
     from PyInstaller.archive.readers import CArchiveReader
     import win32api
     import win32clipboard
     import win32con
     from tabledown_windows import __version__
     from tabledown_windows.html_clipboard import build_cf_html
-    from tabledown_windows.win_clipboard import HTML_FORMAT_ID, WEB_CUSTOM_FORMAT_ID, has_generated_marker, read_clipboard
+    from tabledown_windows.win_clipboard import HTML_FORMAT_ID, WEB_CUSTOM_FORMAT_ID, read_clipboard
     from tablemark.web_clipboard import with_markdown
     from tablemark.converter.md_to_tsv import markdown_table_to_rows
 
@@ -110,19 +149,7 @@ def verify():
             report["checks"]["exe_architecture"] = "x64"
             archive = CArchiveReader(str(exe))
             pyz = archive.open_embedded_archive("PYZ.pyz")
-            modules = {}
-            for base, prefix in [(WINDOWS / "tabledown_windows", "tabledown_windows"), (ROOT / "tablemark/converter", "tablemark.converter")]:
-                for source in base.glob("*.py"):
-                    name = prefix if source.stem == "__init__" else prefix + "." + source.stem
-                    expected = compile(source.read_bytes(), str(source), "exec", dont_inherit=True, optimize=0)
-                    assert normalized(pyz.extract(name)) == normalized(expected), name
-                    modules[name] = sha(source.read_bytes())
-            for name in ("excel_table", "excel_formula", "web_clipboard"):
-                source = ROOT / "tablemark" / (name + ".py")
-                module = "tablemark." + name
-                expected = compile(source.read_bytes(), str(source), "exec", dont_inherit=True, optimize=0)
-                assert normalized(pyz.extract(module)) == normalized(expected), module
-                modules[module] = sha(source.read_bytes())
+            modules = verify_bundled_sources(pyz, ROOT)
             assert "win32com.client" in pyz.toc and "pythoncom" in pyz.toc
             assert any("winsdk" in n and n.endswith(".pyd") for n in files)
             report["checks"]["bundled_sources"] = modules
@@ -166,11 +193,7 @@ def verify():
             seed("Tabledown release check")
             process = subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
             try:
-                wait_for(lambda: "windows Excel formula hotkey registered" in logs(), "Packaged app did not start", process)
-                assert "windows global hotkey registered" in logs()
-                # This log is emitted after the frozen WinRT import succeeded;
-                # unpackaged EXEs are expected to have no StartupTask identity.
-                assert "StartupTask unavailable: [WinError -2147023728]" in logs()
+                verify_startup(logs, process)
                 report["checks"]["frozen_app_start_and_winrt_import"] = True
                 second = subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
                 try:
@@ -184,7 +207,7 @@ def verify():
 
                 html = '<table><tr><td>항목</td><td>값</td></tr><tr><td>A</td><td>한글 😀 앞<span style="mso-spacerun:yes">\u00a0\r\n  </span>공백<br>\r\n<br>\r\n뒤</td></tr></table>'
                 seed("source table", html)
-                wait_for(has_generated_marker, "HTML conversion timed out", process)
+                wait_for_conversion("HTML conversion timed out", process)
                 copied = read_clipboard()
                 assert copied["html"] == html
                 assert markdown_table_to_rows(copied["text"]) == [["항목", "값"], ["A", "한글 😀 앞 공백\n\n뒤"]]
@@ -200,7 +223,7 @@ def verify():
 
                 markdown = '| 항목 | 값 |\n| --- | --- |\n| 한글 😀 | A\\|B |'
                 seed(markdown)
-                wait_for(has_generated_marker, "Markdown conversion timed out", process)
+                wait_for_conversion("Markdown conversion timed out", process)
                 copied = read_clipboard()
                 assert copied["text"] == markdown and "A|B" in copied["html"] and "한글 😀" in copied["html"]
                 report["checks"]["native_markdown_to_html_unicode_literal_pipe"] = True
@@ -219,7 +242,7 @@ def verify():
                 toggle()
                 wait_for(lambda: "conversion enabled" in logs(), "Resume hotkey timed out", process)
                 seed("resumed table", html)
-                wait_for(has_generated_marker, "Resume conversion timed out", process)
+                wait_for_conversion("Resume conversion timed out", process)
                 report["checks"]["native_pause_resume_hotkey"] = True
                 assert "Traceback" not in logs() and "clipboard update failed" not in logs()
                 (DIST / "release-smoke.log").write_text(logs(), encoding="utf-8")
@@ -229,10 +252,7 @@ def verify():
                     process.wait(timeout=5)
                 seed("")
         report["status"] = "passed"
-        artifacts = [portable, msix]
-        if not args.store:
-            artifacts.append(DIST / "Tabledown-dev.cer")
-        report["artifacts"] = {p.name: {"sha256": sha(p.read_bytes()), "bytes": p.stat().st_size} for p in artifacts}
+        report["artifacts"] = artifact_checksums(portable, msix, store=args.store)
     except Exception as error:
         report["status"] = "failed"
         report["error"] = repr(error)

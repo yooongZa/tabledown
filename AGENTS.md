@@ -50,6 +50,14 @@ Tabledown 은 macOS 메뉴바 앱으로, 클립보드를 감시하며 **Excel/Sh
   ```
 - converter만 빠르게(클립보드 안 건드림)는 이 파일 **불변식 섹션 끝의 원라이너**(51/51) 참조.
 
+- **과거 버그의 속성 테스트**는 수정 커밋을 각 테스트 설명에 적는다. 저장소 루트에서 아래 명령으로 실행한다. Hypothesis가 실패하면 같은 오류를 일으키는 작은 입력을 출력한다.
+  ```bash
+  .venv/bin/python -m pip install -r requirements-test.txt
+  .venv/bin/python -m unittest discover -s tests -p 'test_*_properties.py' -v
+  (cd windows/tests && ../../.venv/bin/python -m unittest test_windows_properties -v)
+  ```
+  Windows에서는 기존 테스트 가상환경에 같은 의존성을 설치한다. 공개 다운로드 링크까지 검사하려면 첫 번째 테스트 명령에 `TABLEDOWN_TEST_PUBLIC_RELEASE=1`을 지정한다. 두 Windows 패키지 워크플로에서도 속성 테스트를 실행한다.
+
 - **2026-09-09 추가 회귀 테스트**: `tests/test_formula_ai_export.py`(간결 출력·핵심 정보 보존),
   `tests/test_ai_formula_action_macos.py`(실패·취소·재시도),
   `tests/test_markdown_html_encoding_macos.py`(Apple 메모 한글 인코딩).
