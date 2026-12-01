@@ -35,6 +35,10 @@ class ClipboardChangedError(RuntimeError):
     """A newer clipboard generation owns the clipboard."""
 
 
+class ClipboardReadError(OSError):
+    """A native read failed for a clipboard advertising HTML."""
+
+
 class ClipboardWriteError(OSError):
     """An explicit export could not be verified."""
 
@@ -57,20 +61,32 @@ def _open_clipboard(expected=None):
         if expected is not None and clipboard_change_count() != expected:
             raise ClipboardChangedError("clipboard_changed")
         yield
-    finally:
+    except BaseException:
+        # A failed delayed read can also invalidate the thread's clipboard lock.
+        with suppress(pywintypes.error):
+            win32clipboard.CloseClipboard()
+        raise
+    else:
         win32clipboard.CloseClipboard()
 
 
 def read_clipboard() -> dict:
-    with _open_clipboard():
-        result = {"generated": True} if has_generated_marker(opened=True) else {}
-        if win32clipboard.IsClipboardFormatAvailable(HTML_FORMAT_ID):
-            if html := extract_cf_html(win32clipboard.GetClipboardData(HTML_FORMAT_ID)):
-                result["html"] = html
-        if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
-            if text := win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT):
-                result["text"] = str(text)
-        return result
+    has_html = False
+    try:
+        with _open_clipboard():
+            result = {"generated": True} if has_generated_marker(opened=True) else {}
+            has_html = win32clipboard.IsClipboardFormatAvailable(HTML_FORMAT_ID)
+            if has_html:
+                if html := extract_cf_html(win32clipboard.GetClipboardData(HTML_FORMAT_ID)):
+                    result["html"] = html
+            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                if text := win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT):
+                    result["text"] = str(text)
+            return result
+    except pywintypes.error as exc:
+        if not has_html:
+            raise
+        raise ClipboardReadError(f"{exc.funcname} (winerror={exc.winerror})") from exc
 
 
 def _marker_matches(value) -> bool:

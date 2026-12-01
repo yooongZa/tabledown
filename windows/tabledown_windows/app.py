@@ -27,12 +27,13 @@ from .i18n import SUPPORTED_LANGUAGES, resolve_language, save_preferred_language
 from .logger import log
 from .settings import load_settings, save_setting
 from .win_clipboard import (
-    ClipboardChangedError, ClipboardWriteError, clipboard_change_count,
+    ClipboardChangedError, ClipboardReadError, ClipboardWriteError, clipboard_change_count,
     read_clipboard, write_clipboard, write_text_only_clipboard,
 )
 
 WELCOME_SHOWN_KEY = "welcome_shown"
 FILL_BLANKS_KEY = "fill_blanks"
+_READ_RETRY_DELAYS = (0.1, 0.2, 0.4, 0.8)
 
 
 def _start_worker(name, target, *, release=None):
@@ -296,14 +297,32 @@ class TabledownWindowsApp:
             failed("export_failed", stage, type(exc).__name__)
 
     def _watch_clipboard(self):
-        while not self._stop_watcher.is_set():
-            time.sleep(0.1)
-            if self.enabled and not self._formula_export_lock.locked():
-                current = clipboard_change_count()
-                if current != self._last_change_count and self._augment_clipboard():
-                    self._last_change_count = current
+        pending = None
+        retry_at = 0.0
+        while not self._stop_watcher.wait(0.1):
+            if not self.enabled or self._formula_export_lock.locked():
+                continue
+            current = clipboard_change_count()
+            if current == self._last_change_count:
+                continue
+            if current != pending:
+                pending = current
+                retry_at = 0.0
+                delays = iter(_READ_RETRY_DELAYS)
+            elif time.monotonic() < retry_at:
+                continue
+            try:
+                if not self._augment_clipboard(current):
+                    continue
+            except ClipboardReadError as exc:
+                delay = next(delays, None)
+                if delay is not None:
+                    retry_at = time.monotonic() + delay
+                    continue
+                log(f"clipboard read retries exhausted: {exc}")
+            self._last_change_count = current
 
-    def _augment_clipboard(self):
+    def _augment_clipboard(self, expected_generation=None):
         if self._formula_export_lock.locked():
             return False
         try:
@@ -311,6 +330,8 @@ class TabledownWindowsApp:
                 if self._formula_export_lock.locked():
                     return False
                 generation = clipboard_change_count()
+                if expected_generation is not None and generation != expected_generation:
+                    return False
                 updated = converted_clipboard(read_clipboard(), self.fill_blanks)
                 if updated is None:
                     return True
@@ -318,6 +339,8 @@ class TabledownWindowsApp:
                                 drop_formats=updated.get("drop_formats"), mark_generated=True,
                                 expected_change_count=generation)
             log("clipboard formats updated")
+        except ClipboardReadError:
+            raise
         except ClipboardChangedError:
             return False  # Leave this generation pending for the next watcher tick.
         except Exception as exc:

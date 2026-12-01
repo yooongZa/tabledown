@@ -1759,6 +1759,7 @@ class FormulaExportActionPortableTests(unittest.TestCase):
     def setUpClass(cls):
         clipboard = types.ModuleType("tabledown_windows.win_clipboard")
         clipboard.ClipboardChangedError = type("ClipboardChangedError", (Exception,), {})
+        clipboard.ClipboardReadError = type("ClipboardReadError", (OSError,), {})
         clipboard.ClipboardWriteError = type("ClipboardWriteError", (Exception,), {})
         for name in (
             "clipboard_change_count",
@@ -2165,6 +2166,88 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                     app._copy_selected_excel_formulas_from_hotkey()
                 original.assert_called_once_with(None, None)
                 compact.assert_not_called()
+
+
+class WindowsClipboardReadRetryTests(unittest.TestCase):
+    # Reuse the portable tray fixture so the polling loop also runs on macOS.
+    setUpClass = classmethod(FormulaExportActionPortableTests.setUpClass.__func__)
+    _app = FormulaExportActionPortableTests._app
+
+    def watch(self, generations, readings, write_error=None):
+        app = self._app()
+        app.enabled = True
+        app._last_change_count = 9
+        tick = 0
+        reads = []
+        results = iter(readings)
+
+        def poll(_interval):
+            nonlocal tick
+            tick += 1
+            return tick > len(generations)
+
+        def read():
+            reads.append(tick)
+            item = next(results)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        with mock.patch.object(app._stop_watcher, "wait", side_effect=poll), mock.patch.object(
+            self.module.time, "monotonic", side_effect=lambda: tick * 0.101
+        ), mock.patch.object(self.module, "clipboard_change_count", side_effect=lambda: generations[tick - 1]), \
+             mock.patch.object(self.module, "read_clipboard", side_effect=read), \
+             mock.patch.object(self.module, "write_clipboard", side_effect=write_error) as write, \
+             mock.patch.object(self.module, "log") as log:
+            app.fill_blanks = False
+            app._watch_clipboard()
+        return reads, write, log
+
+    def test_two_failed_reads_then_one_write(self):
+        error = self.module.ClipboardReadError("GetClipboardData (winerror=0)")
+        reads, write, _ = self.watch([10] * 20, [error, error, {"html": HTML_BASIC}])
+        self.assertEqual(reads, [1, 2, 4])
+        write.assert_called_once()
+        self.assertEqual(write.call_args.kwargs["expected_change_count"], 10)
+
+    def test_new_generation_gets_its_own_budget_and_only_new_data_is_written(self):
+        error = self.module.ClipboardReadError("GetClipboardData (winerror=0)")
+        reads, write, _ = self.watch([10, 10] + [11] * 20,
+                                     [error, error, error, {"html": HTML_BASIC}])
+        self.assertEqual(reads, [1, 2, 3, 4])
+        write.assert_called_once()
+        self.assertEqual(write.call_args.kwargs["expected_change_count"], 11)
+
+    def test_four_retries_then_one_diagnostic(self):
+        detail = "GetClipboardData (winerror=1418)"
+        reads, write, log = self.watch([10] * 30, [self.module.ClipboardReadError(detail)] * 5)
+        self.assertEqual(reads, [1, 2, 4, 8, 16])
+        write.assert_not_called()
+        log.assert_called_once_with("clipboard read retries exhausted: " + detail)
+
+    def test_non_table_and_failed_write_are_consumed(self):
+        reads, write, _ = self.watch([10] * 8, [{"html": "<p>text</p>"}])
+        self.assertEqual(reads, [1])
+        write.assert_not_called()
+        reads, write, _ = self.watch([10] * 8, [{"html": HTML_BASIC}], OSError("write failure"))
+        self.assertEqual(reads, [1])
+        write.assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "win32", "native pywin32 exceptions required")
+    def test_html_read_failure_survives_a_second_error_on_close(self):
+        import pywintypes
+        from tabledown_windows import win_clipboard as clip
+
+        native = clip.win32clipboard
+        with mock.patch.object(native, "OpenClipboard"), mock.patch.object(
+            native, "IsClipboardFormatAvailable", side_effect=lambda fmt: fmt == clip.HTML_FORMAT_ID
+        ), mock.patch.object(native, "GetClipboardData",
+                             side_effect=pywintypes.error(0, "GetClipboardData", "private")), \
+             mock.patch.object(native, "CloseClipboard",
+                               side_effect=pywintypes.error(1418, "CloseClipboard", "private")):
+            with self.assertRaises(clip.ClipboardReadError) as caught:
+                clip.read_clipboard()
+        self.assertEqual(str(caught.exception), "GetClipboardData (winerror=0)")
 
 
 class _FakeWinrtTask:
@@ -2668,13 +2751,8 @@ class LoginMenuTests(unittest.TestCase):
         app.enabled = True
         app._last_change_count = 10
 
-        def stop_after_sleep(_seconds):
-            app._stop_watcher.set()
-
         with mock.patch.object(
-            app_module.time,
-            "sleep",
-            side_effect=stop_after_sleep,
+            app._stop_watcher, "wait", side_effect=[False, True]
         ), mock.patch.object(
             app_module,
             "clipboard_change_count",
