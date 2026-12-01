@@ -66,6 +66,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
 from .formula_export import MAX_XML_BYTES, validate_xml_text
+from .xml_lines import BoundedXmlLines
 
 # Root/row tag names that, on their own, are strong evidence of a table. They
 # let a single-row table through; otherwise at least two rows are required so a
@@ -123,24 +124,6 @@ class TableXmlMetadata:
     blank_fill_cells: tuple[str, ...] = ()
     blank_fill_basis: str = "왼쪽키열_위우선_좌측보완"
 
-
-class _BoundedXmlLines(list[str]):
-    """Collect XML lines while enforcing the final UTF-8 byte limit."""
-
-    def __init__(self, max_bytes: int):
-        super().__init__()
-        self.max_bytes = max_bytes
-        self.byte_count = 0
-
-    def append(self, line: str) -> None:
-        added = len(line.encode("utf-8")) + (1 if self else 0)
-        if self.byte_count + added > self.max_bytes:
-            raise TableXmlTooLargeError("표 XML이 너무 큽니다")
-        super().append(line)
-        self.byte_count += added
-
-    def render(self) -> str:
-        return "\n".join(self)
 
 # v1 tags still recognised on input so already-copied v1 XML keeps round-tripping.
 _V1_GROUP_TAG = "group"
@@ -205,7 +188,7 @@ def model_to_xml(
     if type(max_bytes) is not int or max_bytes <= 0:
         raise ValueError("XML 최대 크기는 양의 정수여야 합니다")
 
-    lines = _BoundedXmlLines(max_bytes)
+    lines = BoundedXmlLines(max_bytes, TableXmlTooLargeError)
     lines.append(_root_opening_tag(metadata))
     _emit_rows(
         lines,
@@ -465,7 +448,7 @@ def _has_group(header_rows: list[list[str]], cols: list[int]) -> bool:
 
 
 def _emit_rows(
-    lines: list[str],
+    lines: BoundedXmlLines,
     key_headers: list[str],
     data_columns: list[tuple],
     data_rows: list[list[str]],
@@ -593,7 +576,7 @@ def _leaf_name(header_rows: list[list[str]], col: int) -> str:
 
 
 def _emit_columns(
-    lines: list[str],
+    lines: BoundedXmlLines,
     columns: list[tuple],
     row: list[str],
     indent: str,

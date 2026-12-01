@@ -7,14 +7,14 @@ allowed to replace the clipboard with XML.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 import re
 from typing import Protocol
 
 from .converter.formula_export import MAX_SNAPSHOT_READS, MAX_VALUE_CHARACTERS
-from .converter.html_to_md import html_table_to_model
-from .converter.table_xml import TableXmlMetadata, TableXmlTitle, TableXmlTooLargeError
+from .converter.html_to_md import forward_fill_key_columns, html_table_to_model
+from .converter.table_xml import TableXmlMetadata, TableXmlTitle, TableXmlTooLargeError, model_to_xml
 from .excel_formula import (
     EXCEL_BUNDLE_ID,
     EXCEL_NOT_RUNNING,
@@ -30,6 +30,7 @@ from .excel_formula import (
     TOO_MUCH_TEXT,
     ExcelFormulaError,
     NSAppleScriptExecutor,
+    _FLATTEN_ITEMS_HANDLER,
     _absolute_address,
     _positive_int,
     _raise_error_payload,
@@ -70,15 +71,7 @@ class ExcelTableSelection:
 
 
 EXCEL_TABLE_SCRIPT = f'''
-on appendFlattenedItems(rawItem, flattenedItems)
-    if (class of rawItem) is list then
-        repeat with childItemReference in rawItem
-            my appendFlattenedItems(contents of childItemReference, flattenedItems)
-        end repeat
-    else
-        set end of flattenedItems to rawItem
-    end if
-end appendFlattenedItems
+{_FLATTEN_ITEMS_HANDLER}
 
 on replaceText(sourceText, findText, replacementText)
     set savedDelimiters to AppleScript's text item delimiters
@@ -692,15 +685,7 @@ def _tokenized_selection_model(
         f"TABLEDOWN_DIRECT_CELL_{index:08X}"
         for index in range(len(selection.values))
     )
-    token_selection = ExcelTableSelection(
-        workbook=selection.workbook,
-        sheet=selection.sheet,
-        address=selection.address,
-        row_count=selection.row_count,
-        column_count=selection.column_count,
-        values=tokens,
-        merge_areas=selection.merge_areas,
-    )
+    token_selection = replace(selection, values=tokens)
     token_headers, token_rows = html_table_to_model(
         excel_table_selection_to_html(token_selection)
     )
@@ -819,3 +804,24 @@ def excel_table_selection_xml_metadata(
         blank_fill_enabled=blank_fill_enabled,
         blank_fill_cells=blank_fill_cells,
     )
+
+
+def excel_table_selection_to_xml(selection: ExcelTableSelection, *, fill_blanks: bool) -> str | None:
+    """Serialize a selection with its source addresses. Header-only ranges have no body."""
+    headers, original_rows, sources = excel_table_selection_to_model_with_sources(selection)
+    if not original_rows:
+        return None
+    rows = original_rows
+    filled = ()
+    if fill_blanks:
+        rows = forward_fill_key_columns([headers[-1], *[row.copy() for row in original_rows]])[1:]
+        filled = tuple(dict.fromkeys(
+            address
+            for before, after, addresses in zip(original_rows, rows, sources, strict=True)
+            for old, new, address in zip(before, after, addresses, strict=True)
+            if old != new
+        ))
+    metadata = excel_table_selection_xml_metadata(
+        selection, headers, blank_fill_enabled=fill_blanks, blank_fill_cells=filled,
+    )
+    return model_to_xml(headers, rows, metadata=metadata)

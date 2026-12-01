@@ -291,7 +291,7 @@ class FormulaAiExportTests(unittest.TestCase):
             ExcelSelectionCell("$B$1", "x", "=SUM(A1:A2048)", references=(reference,)),
         ))
         with patch.object(exporter, "MAX_XML_BYTES", 2000), patch.object(
-            exporter, "_serialized_empty_element", wraps=exporter._serialized_empty_element,
+            exporter, "_serialize_start_tag", wraps=exporter._serialize_start_tag,
         ) as serializer:
             with self.assertRaises(FormulaXmlTooLargeError):
                 formula_selection_to_ai_xml(selection)

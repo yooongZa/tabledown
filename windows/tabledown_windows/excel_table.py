@@ -9,13 +9,10 @@ from dataclasses import dataclass
 from typing import Callable
 
 from tablemark.converter.formula_export import MAX_SNAPSHOT_READS, MAX_VALUE_CHARACTERS
-from tablemark.converter.html_to_md import forward_fill_key_columns
-from tablemark.converter.table_xml import model_to_xml
 from tablemark.excel_formula import ExcelFormulaError, _rectangle_bounds
 from tablemark.excel_table import (
     ExcelTableSelection,
-    excel_table_selection_to_model_with_sources,
-    excel_table_selection_xml_metadata,
+    excel_table_selection_to_xml,
 )
 from . import excel_formula as formulas
 
@@ -163,20 +160,7 @@ def _read_initialized(client, is_cancelled) -> ExcelTableSelection:
 
 
 def selection_to_xml(selection: ExcelTableSelection, *, fill_blanks: bool) -> str:
-    headers, rows, sources = excel_table_selection_to_model_with_sources(selection)
-    if not rows:
+    xml = excel_table_selection_to_xml(selection, fill_blanks=fill_blanks)
+    if xml is None:
         raise ExcelFormulaError("no_table")
-    filled = ()
-    if fill_blanks:
-        original = [list(row) for row in rows]
-        rows = forward_fill_key_columns([list(headers[-1]), *[list(row) for row in rows]])[1:]
-        filled = tuple(dict.fromkeys(
-            sources[r][c]
-            for r, (before, after) in enumerate(zip(original, rows, strict=True))
-            for c, (old, new) in enumerate(zip(before, after, strict=True))
-            if old != new
-        ))
-    metadata = excel_table_selection_xml_metadata(
-        selection, headers, blank_fill_enabled=fill_blanks, blank_fill_cells=filled,
-    )
-    return model_to_xml(headers, rows, metadata=metadata)
+    return xml

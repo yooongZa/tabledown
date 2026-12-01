@@ -226,7 +226,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
                 return_value=selection(),
             ),
             patch(
-                "tablemark.app.model_to_xml",
+                "tablemark.excel_table.model_to_xml",
                 side_effect=TableXmlTooLargeError("too large"),
             ),
             patch("tablemark.app.write_text_only_clipboard") as writer,
@@ -527,7 +527,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
                 return_value=selection(),
             ),
             patch(
-                "tablemark.app.forward_fill_key_columns",
+                "tablemark.excel_table.forward_fill_key_columns",
                 side_effect=lambda rows: rows,
             ) as fill,
             patch("tablemark.app.write_text_only_clipboard"),

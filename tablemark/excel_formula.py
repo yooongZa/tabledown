@@ -686,72 +686,7 @@ def _formula_read_batches(
     )
 
 
-def _build_formula_read_script(
-    plan: _FormulaReadPlan,
-    *,
-    value_chunks: tuple[_FormulaChunk, ...] | None = None,
-    formula_chunks: tuple[_FormulaChunk, ...] | None = None,
-    initial_value_characters: int = 0,
-    initial_formula_characters: int = 0,
-    include_character_counts: bool = False,
-) -> str:
-    for count, limit in (
-        (initial_value_characters, MAX_VALUE_CHARACTERS),
-        (initial_formula_characters, MAX_FORMULA_CHARACTERS),
-    ):
-        if type(count) is not int or not 0 <= count <= limit:
-            raise ExcelFormulaError(INVALID_RESPONSE)
-    read_value_chunks = plan.value_chunks if value_chunks is None else value_chunks
-    read_formula_chunks = plan.chunks if formula_chunks is None else formula_chunks
-    character_counts_return = (
-        ", valueCharacterCount as text, formulaCharacterCount as text"
-        if include_character_counts else ""
-    )
-    expected_mask_text = "".join("1" if flag else "0" for flag in plan.mask)
-    expected_formula_count = sum(plan.mask)
-    # Excel's Evaluate command rejects expressions near its legacy 255-character
-    # boundary. Keep each group conservative and sum the scalar results in
-    # AppleScript; addresses are generated from validated integer coordinates.
-    count_expression_groups: list[str] = []
-    current_count_expression = ""
-    for chunk in plan.chunks:
-        term = f"SUMPRODUCT(--ISFORMULA({chunk.address}))"
-        candidate = (
-            f"{current_count_expression}+{term}"
-            if current_count_expression
-            else term
-        )
-        if current_count_expression and len(candidate) > 200:
-            count_expression_groups.append(current_count_expression)
-            current_count_expression = term
-        else:
-            current_count_expression = candidate
-    count_expression_groups.append(current_count_expression)
-    planned_formula_count_literals = ", ".join(
-        f'"{expression}"' for expression in count_expression_groups
-    )
-    # AppleScript does not accept a physical newline after a list comma unless
-    # it carries an explicit continuation character. Keep this generated list
-    # on one line; at the 10,000-cell limit it remains comfortably bounded.
-    chunk_literals = ", ".join(_chunk_literal(chunk) for chunk in read_formula_chunks)
-    value_chunk_literals = ", ".join(
-        _chunk_literal(chunk) for chunk in read_value_chunks
-    )
-    return f'''
-on flattenedText(rawValues)
-    set savedTextItemDelimiters to AppleScript's text item delimiters
-    try
-        set AppleScript's text item delimiters to ""
-        set flattenedValues to rawValues as text
-        set AppleScript's text item delimiters to savedTextItemDelimiters
-        return flattenedValues
-    on error errorMessage number errorNumber
-        set AppleScript's text item delimiters to savedTextItemDelimiters
-        error number errorNumber
-    end try
-end flattenedText
-
-on appendFlattenedItems(rawItem, flattenedItems)
+_FLATTEN_ITEMS_HANDLER = '''on appendFlattenedItems(rawItem, flattenedItems)
     if (class of rawItem) is list then
         repeat with childItemReference in rawItem
             my appendFlattenedItems(contents of childItemReference, flattenedItems)
@@ -759,14 +694,23 @@ on appendFlattenedItems(rawItem, flattenedItems)
     else
         set end of flattenedItems to rawItem
     end if
-end appendFlattenedItems
+end appendFlattenedItems'''
 
-on excelErrorText(targetRange, cellIndex)
+
+def _tagged_value_handlers(*, reference: bool) -> str:
+    # Reference ranges can belong to a different worksheet. ERROR.TYPE must
+    # receive their external address so Excel resolves the correct cell.
+    external = " external true" if reference else ""
+    error_handler = "excelReferenceErrorText" if reference else "excelErrorText"
+    value_handler = "taggedReferenceValues" if reference else "taggedRangeValues"
+    return f'''{_FLATTEN_ITEMS_HANDLER}
+
+on {error_handler}(targetRange, cellIndex)
     using terms from application "Microsoft Excel"
         tell application id "{EXCEL_BUNDLE_ID}"
             try
                 set targetCell to get cell cellIndex of targetRange
-                set targetAddress to get address targetCell row absolute true column absolute true reference style A1
+                set targetAddress to get address targetCell row absolute true column absolute true reference style A1{external}
                 set errorCode to (evaluate name ("ERROR.TYPE(" & targetAddress & ")")) as integer
             on error
                 return "#ERROR"
@@ -782,9 +726,9 @@ on excelErrorText(targetRange, cellIndex)
     if errorCode is 7 then return "#N/A"
     if errorCode is 8 then return "#GETTING_DATA"
     return "#ERROR"
-end excelErrorText
+end {error_handler}
 
-on taggedRangeValues(targetRange, expectedCellCount)
+on {value_handler}(targetRange, expectedCellCount)
     set rawValues to {{}}
     using terms from application "Microsoft Excel"
         tell application id "{EXCEL_BUNDLE_ID}"
@@ -873,7 +817,7 @@ on taggedRangeValues(targetRange, expectedCellCount)
             if rawValue is missing value then
                 -- Excel exposes formula errors as missing value through its
                 -- AppleScript bridge. ERROR.TYPE recovers a stable error name.
-                set valueText to my excelErrorText(targetRange, valueIndex)
+                set valueText to my {error_handler}(targetRange, valueIndex)
                 set end of taggedValues to {{"error", valueText}}
             else
                 try
@@ -887,14 +831,82 @@ on taggedRangeValues(targetRange, expectedCellCount)
                         set end of taggedValues to {{"text", rawValue as text}}
                     end if
                 on error
-                    set valueText to my excelErrorText(targetRange, valueIndex)
+                    set valueText to my {error_handler}(targetRange, valueIndex)
                     set end of taggedValues to {{"error", valueText}}
                 end try
             end if
         end if
     end repeat
     return taggedValues
-end taggedRangeValues
+end {value_handler}'''
+
+
+def _build_formula_read_script(
+    plan: _FormulaReadPlan,
+    *,
+    value_chunks: tuple[_FormulaChunk, ...] | None = None,
+    formula_chunks: tuple[_FormulaChunk, ...] | None = None,
+    initial_value_characters: int = 0,
+    initial_formula_characters: int = 0,
+    include_character_counts: bool = False,
+) -> str:
+    for count, limit in (
+        (initial_value_characters, MAX_VALUE_CHARACTERS),
+        (initial_formula_characters, MAX_FORMULA_CHARACTERS),
+    ):
+        if type(count) is not int or not 0 <= count <= limit:
+            raise ExcelFormulaError(INVALID_RESPONSE)
+    read_value_chunks = plan.value_chunks if value_chunks is None else value_chunks
+    read_formula_chunks = plan.chunks if formula_chunks is None else formula_chunks
+    character_counts_return = (
+        ", valueCharacterCount as text, formulaCharacterCount as text"
+        if include_character_counts else ""
+    )
+    expected_mask_text = "".join("1" if flag else "0" for flag in plan.mask)
+    expected_formula_count = sum(plan.mask)
+    # Excel's Evaluate command rejects expressions near its legacy 255-character
+    # boundary. Keep each group conservative and sum the scalar results in
+    # AppleScript; addresses are generated from validated integer coordinates.
+    count_expression_groups: list[str] = []
+    current_count_expression = ""
+    for chunk in plan.chunks:
+        term = f"SUMPRODUCT(--ISFORMULA({chunk.address}))"
+        candidate = (
+            f"{current_count_expression}+{term}"
+            if current_count_expression
+            else term
+        )
+        if current_count_expression and len(candidate) > 200:
+            count_expression_groups.append(current_count_expression)
+            current_count_expression = term
+        else:
+            current_count_expression = candidate
+    count_expression_groups.append(current_count_expression)
+    planned_formula_count_literals = ", ".join(
+        f'"{expression}"' for expression in count_expression_groups
+    )
+    # AppleScript does not accept a physical newline after a list comma unless
+    # it carries an explicit continuation character. Keep this generated list
+    # on one line; at the 10,000-cell limit it remains comfortably bounded.
+    chunk_literals = ", ".join(_chunk_literal(chunk) for chunk in read_formula_chunks)
+    value_chunk_literals = ", ".join(
+        _chunk_literal(chunk) for chunk in read_value_chunks
+    )
+    return f'''
+on flattenedText(rawValues)
+    set savedTextItemDelimiters to AppleScript's text item delimiters
+    try
+        set AppleScript's text item delimiters to ""
+        set flattenedValues to rawValues as text
+        set AppleScript's text item delimiters to savedTextItemDelimiters
+        return flattenedValues
+    on error errorMessage number errorNumber
+        set AppleScript's text item delimiters to savedTextItemDelimiters
+        error number errorNumber
+    end try
+end flattenedText
+
+{_tagged_value_handlers(reference=False)}
 
 {_FORMULA_MASK_HELPERS}
 
@@ -1197,144 +1209,7 @@ def _build_reference_read_script(
         _reference_request_literal(request) for request in requests
     )
     return f'''
-on appendFlattenedItems(rawItem, flattenedItems)
-    if (class of rawItem) is list then
-        repeat with childItemReference in rawItem
-            my appendFlattenedItems(contents of childItemReference, flattenedItems)
-        end repeat
-    else
-        set end of flattenedItems to rawItem
-    end if
-end appendFlattenedItems
-
-on excelReferenceErrorText(targetRange, cellIndex)
-    using terms from application "Microsoft Excel"
-        tell application id "{EXCEL_BUNDLE_ID}"
-            try
-                set targetCell to get cell cellIndex of targetRange
-                set targetAddress to get address targetCell row absolute true column absolute true reference style A1 external true
-                set errorCode to (evaluate name ("ERROR.TYPE(" & targetAddress & ")")) as integer
-            on error
-                return "#ERROR"
-            end try
-        end tell
-    end using terms from
-    if errorCode is 1 then return "#NULL!"
-    if errorCode is 2 then return "#DIV/0!"
-    if errorCode is 3 then return "#VALUE!"
-    if errorCode is 4 then return "#REF!"
-    if errorCode is 5 then return "#NAME?"
-    if errorCode is 6 then return "#NUM!"
-    if errorCode is 7 then return "#N/A"
-    if errorCode is 8 then return "#GETTING_DATA"
-    return "#ERROR"
-end excelReferenceErrorText
-
-on taggedReferenceValues(targetRange, expectedCellCount)
-    set rawValues to {{}}
-    using terms from application "Microsoft Excel"
-        tell application id "{EXCEL_BUNDLE_ID}"
-            if expectedCellCount is 1 then
-                set rawValue to get value2 of targetRange
-                set rawValues to {{rawValue}}
-            else
-                set rawValues to get value2 of targetRange
-            end if
-        end tell
-    end using terms from
-    set flatRawValues to {{}}
-    my appendFlattenedItems(rawValues, flatRawValues)
-    if (count of flatRawValues) is not expectedCellCount then
-        using terms from application "Microsoft Excel"
-            tell application id "{EXCEL_BUNDLE_ID}"
-                set rawValues to get value2 of every cell of targetRange
-            end tell
-        end using terms from
-        set flatRawValues to {{}}
-        my appendFlattenedItems(rawValues, flatRawValues)
-        if (count of flatRawValues) is not expectedCellCount then error number -2700
-    end if
-
-    -- Formula flags only distinguish a blank from an empty formula result or
-    -- an error. Non-empty native numbers/text/booleans already carry their type.
-    set needsFormulaFlags to false
-    repeat with rawValueReference in flatRawValues
-        set rawValue to contents of rawValueReference
-        if rawValue is missing value or ((class of rawValue) is text and rawValue is "") then
-            set needsFormulaFlags to true
-            exit repeat
-        end if
-    end repeat
-    set flatFormulaFlags to {{}}
-    if needsFormulaFlags then
-        using terms from application "Microsoft Excel"
-            tell application id "{EXCEL_BUNDLE_ID}"
-                if expectedCellCount is 1 then
-                    set rawFormulaFlag to get has formula of targetRange
-                    set rawFormulaFlags to {{rawFormulaFlag}}
-                else
-                    set rawFormulaFlags to get has formula of every cell of targetRange
-                end if
-            end tell
-        end using terms from
-        my appendFlattenedItems(rawFormulaFlags, flatFormulaFlags)
-        if (count of flatFormulaFlags) is not expectedCellCount then error number -2700
-        -- Range-level Value2 encodes some Excel errors as empty strings.
-        -- Resolve an empty formula result through the existing bounded cell
-        -- batch, which distinguishes missing error values from literal "".
-        set needsCellValues to false
-        repeat with valueIndex from 1 to expectedCellCount
-            set rawValue to contents of item valueIndex of flatRawValues
-            if (contents of item valueIndex of flatFormulaFlags) is true and ((class of rawValue) is text and rawValue is "") then
-                set needsCellValues to true
-                exit repeat
-            end if
-        end repeat
-        if needsCellValues then
-            using terms from application "Microsoft Excel"
-                tell application id "{EXCEL_BUNDLE_ID}"
-                    set rawValues to get value2 of every cell of targetRange
-                end tell
-            end using terms from
-            set flatRawValues to {{}}
-            my appendFlattenedItems(rawValues, flatRawValues)
-            if (count of flatRawValues) is not expectedCellCount then error number -2700
-        end if
-    else
-        repeat expectedCellCount times
-            set end of flatFormulaFlags to false
-        end repeat
-    end if
-
-    set taggedValues to {{}}
-    repeat with valueIndex from 1 to expectedCellCount
-        set rawValue to contents of item valueIndex of flatRawValues
-        set isFormulaCell to contents of item valueIndex of flatFormulaFlags
-        if isFormulaCell is not true and isFormulaCell is not false then error number -2700
-        if isFormulaCell is false and (rawValue is missing value or ((class of rawValue) is text and rawValue is "")) then
-            set end of taggedValues to {{"blank", ""}}
-        else
-            if rawValue is missing value then
-                set valueText to my excelReferenceErrorText(targetRange, valueIndex)
-                set end of taggedValues to {{"error", valueText}}
-            else
-                try
-                    if (class of rawValue) is integer or (class of rawValue) is real then
-                        set end of taggedValues to {{"number", rawValue}}
-                    else if (class of rawValue) is boolean then
-                        set end of taggedValues to {{"boolean", rawValue as text}}
-                    else
-                        set end of taggedValues to {{"text", rawValue as text}}
-                    end if
-                on error
-                    set valueText to my excelReferenceErrorText(targetRange, valueIndex)
-                    set end of taggedValues to {{"error", valueText}}
-                end try
-            end if
-        end if
-    end repeat
-    return taggedValues
-end taggedReferenceValues
+{_tagged_value_handlers(reference=True)}
 
 set expectedWorkbookName to {_codepoint_expression(plan.workbook)}
 set expectedSheetName to {_codepoint_expression(plan.sheet)}
@@ -1604,17 +1479,6 @@ def _flatten_formula_matrix(
     if not allow_empty and any(not value for value in values):
         raise ExcelFormulaError(INVALID_RESPONSE)
     return values
-
-
-def _flatten_tagged_values(
-    raw_values: object, rows: int, columns: int
-) -> list[str | None]:
-    """Decode the stage-2 blank/value tags without conflating ``None`` and ``""``."""
-
-    return [
-        value.text
-        for value in _flatten_tagged_value_items(raw_values, rows, columns)
-    ]
 
 
 def _flatten_tagged_value_items(

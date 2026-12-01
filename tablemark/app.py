@@ -9,7 +9,6 @@ from PyObjCTools import AppHelper
 from .clipboard import (
     ClipboardChangedError,
     ClipboardWriteError,
-    HTML_TYPES,
     RENDERED_TABLE_TYPES,
     clipboard_change_count,
     read_clipboard,
@@ -41,7 +40,6 @@ from .converter.md_to_tsv import (
 from .converter.table_xml import (
     TableXmlTooLargeError,
     is_table_xml,
-    model_to_xml,
     table_xml_to_model,
 )
 from .i18n import (
@@ -57,9 +55,7 @@ from .excel_formula import (
 )
 from .excel_table import (
     excel_table_selection_to_html,
-    excel_table_selection_to_model,
-    excel_table_selection_to_model_with_sources,
-    excel_table_selection_xml_metadata,
+    excel_table_selection_to_xml,
     read_stable_selected_excel_table,
 )
 from . import diagnostics
@@ -457,8 +453,6 @@ class TabledownApp(rumps.App):
         fill_blanks: bool,
     ) -> tuple[str, str | None]:
         """Read Excel and write the requested table format, returning a content-free result."""
-        outcome = "success"
-        error_code = None
         notice_key = None
         output_html = None
         output_name = "Markdown" if export_kind == _EXPORT_MARKDOWN else "XML"
@@ -494,44 +488,9 @@ class TabledownApp(rumps.App):
                     raise _ExplicitExportError("output_too_large")
             elif export_kind == _EXPORT_TABLE:
                 selection = read_stable_selected_excel_table()
-                (
-                    header_levels,
-                    data_rows,
-                    data_source_addresses,
-                ) = excel_table_selection_to_model_with_sources(selection)
-                if not data_rows:
+                xml = excel_table_selection_to_xml(selection, fill_blanks=fill_blanks)
+                if xml is None:
                     raise _ExplicitExportError("no_table")
-                filled_cell_addresses: tuple[str, ...] = ()
-                if fill_blanks:
-                    original_rows = [list(row) for row in data_rows]
-                    fill_input = [
-                        list(header_levels[-1]),
-                        *[list(row) for row in data_rows],
-                    ]
-                    data_rows = forward_fill_key_columns(fill_input)[1:]
-                    filled_cell_addresses = tuple(
-                        dict.fromkeys(
-                            data_source_addresses[row_index][column_index]
-                            for row_index, (before, after) in enumerate(
-                                zip(original_rows, data_rows, strict=True)
-                            )
-                            for column_index, (old_value, new_value) in enumerate(
-                                zip(before, after, strict=True)
-                            )
-                            if old_value != new_value
-                        )
-                    )
-                metadata = excel_table_selection_xml_metadata(
-                    selection,
-                    header_levels,
-                    blank_fill_enabled=fill_blanks,
-                    blank_fill_cells=filled_cell_addresses,
-                )
-                xml = model_to_xml(
-                    header_levels,
-                    data_rows,
-                    metadata=metadata,
-                )
             else:
                 def check_formula_cancelled() -> None:
                     # Native reads finish cooperatively; never consume a newer
@@ -569,65 +528,37 @@ class TabledownApp(rumps.App):
 
             # A notice describes successfully copied, incomplete context. Never
             # show it before the writer has verified the clipboard contents.
-            if notice_key is not None:
-                outcome, error_code = "notice", notice_key
-            if export_kind != _EXPORT_FORMULAS:
-                log(f"copied selected Excel table as {output_name}")
-            else:
+            if export_kind == _EXPORT_FORMULAS:
                 log("copied selected Excel table with formulas as XML")
+            else:
+                log(f"copied selected Excel table as {output_name}")
+            if notice_key is not None:
+                return "notice", notice_key
+            return "success", None
         except ClipboardChangedError:
-            outcome = "error"
             error_code = "clipboard_changed"
-            if export_kind != _EXPORT_FORMULAS:
-                log(f"copy selected Excel table as {output_name} failed: clipboard_changed")
-            else:
-                log("copy Excel table with formulas failed: clipboard_changed")
         except ClipboardWriteError:
-            outcome = "error"
             error_code = "clipboard_write_failed"
-            if export_kind != _EXPORT_FORMULAS:
-                log(
-                    f"copy selected Excel table as {output_name} failed: "
-                    "clipboard_write_failed"
-                )
-            else:
-                log(
-                    "copy Excel table with formulas failed: "
-                    "clipboard_write_failed"
-                )
         except (TableXmlTooLargeError, FormulaXmlTooLargeError):
-            outcome = "error"
             error_code = "output_too_large"
-            if export_kind != _EXPORT_FORMULAS:
-                log(f"copy selected Excel table as {output_name} failed: output_too_large")
-            else:
-                log("copy Excel table with formulas failed: output_too_large")
-        except ExcelFormulaError as exc:
-            outcome = "cancelled" if exc.code == "cancelled" else "error"
-            error_code = exc.code
-            if export_kind != _EXPORT_FORMULAS:
-                log(f"copy selected Excel table as {output_name} failed: {exc.code}")
-            else:
-                log(f"copy Excel table with formulas failed: {exc.code}")
         except _ExplicitExportError as exc:
-            outcome = "cancelled" if exc.code == "cancelled" else "error"
+            if exc.code == "cancelled":
+                return "cancelled", exc.code
             error_code = exc.code
-            if exc.code != "cancelled":
-                if export_kind != _EXPORT_FORMULAS:
-                    log(f"copy selected Excel table as {output_name} failed: {exc.code}")
-                else:
-                    log(f"copy Excel table with formulas failed: {exc.code}")
-        except Exception as exc:  # noqa: BLE001 - never log workbook content
-            outcome = "error"
+        except ExcelFormulaError as exc:
+            error_code = exc.code
+        except Exception as exc:  # Never log workbook contents.
             error_code = "execution_failed"
             if export_kind != _EXPORT_FORMULAS:
-                log(
-                    f"copy selected Excel table as {output_name} failed: "
-                    f"{type(exc).__name__}"
-                )
-            else:
-                log("copy Excel table with formulas failed: execution_failed")
-        return outcome, error_code
+                log(f"copy selected Excel table as {output_name} failed: {type(exc).__name__}")
+                return "error", error_code
+
+        operation = (
+            "copy Excel table with formulas" if export_kind == _EXPORT_FORMULAS
+            else f"copy selected Excel table as {output_name}"
+        )
+        log(f"{operation} failed: {error_code}")
+        return ("cancelled" if error_code == "cancelled" else "error"), error_code
 
     def _finish_explicit_export(
         self, export_kind: str, outcome: str, error_code: str | None

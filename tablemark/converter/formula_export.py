@@ -6,6 +6,8 @@ from decimal import Decimal, InvalidOperation
 import re
 from xml.sax.saxutils import escape
 
+from .xml_lines import BoundedXmlLines
+
 
 MAX_FORMULA_CHARACTERS = 1_000_000
 MAX_VALUE_CHARACTERS = 5_000_000
@@ -20,13 +22,7 @@ MAX_SUBSTITUTED_FORMULA_CHARACTERS = 1_000_000
 # the first pair differs or Excel reports a transient selection change.
 MAX_SNAPSHOT_READS = 3
 
-_VALUE_KIND_TO_XML = {
-    "blank": "blank",
-    "number": "number",
-    "text": "text",
-    "boolean": "boolean",
-    "error": "error",
-}
+_VALUE_KINDS = {"blank", "number", "text", "boolean", "error"}
 
 
 class FormulaXmlTooLargeError(ValueError):
@@ -35,42 +31,6 @@ class FormulaXmlTooLargeError(ValueError):
 
 class _SubstitutionCharacterLimit(RuntimeError):
     """A valid derived substitution exceeded its dedicated character budget."""
-
-
-class _BoundedFormulaXmlLines:
-    """Accumulate XML lines without ever materializing an oversized document."""
-
-    def __init__(self, max_bytes: int) -> None:
-        self._max_bytes = max_bytes
-        self._byte_count = 0
-        self._lines: list[str] = []
-
-    def append(self, line: str) -> None:
-        separator_bytes = 1 if self._lines else 0
-        next_byte_count = (
-            self._byte_count + separator_bytes + len(line.encode("utf-8"))
-        )
-        if next_byte_count > self._max_bytes:
-            raise FormulaXmlTooLargeError("표 XML이 너무 큽니다")
-        self._lines.append(line)
-        self._byte_count = next_byte_count
-
-    def ensure_minimum_line_characters(self, minimum_characters: int) -> None:
-        """Reject a line before escaping a value that cannot possibly fit.
-
-        Every Unicode code point takes at least one UTF-8 byte and XML escaping
-        only grows text, so the character count is a safe lower bound.
-        """
-
-        separator_bytes = 1 if self._lines else 0
-        if (
-            self._byte_count + separator_bytes + minimum_characters
-            > self._max_bytes
-        ):
-            raise FormulaXmlTooLargeError("표 XML이 너무 큽니다")
-
-    def render(self) -> str:
-        return "\n".join(self._lines)
 
 
 @dataclass(frozen=True)
@@ -173,23 +133,7 @@ def formula_selection_to_xml(selection: ExcelFormulaSelection) -> str:
     Raises:
         ValueError: If the selection shape/content is invalid or too large.
     """
-    _validate_formula_selection(selection)
-
-    try:
-        return _render_formula_xml(
-            selection,
-            include_substitutions=True,
-            substitution_status=None,
-        )
-    except FormulaXmlTooLargeError:
-        # 값대입수식은 설명용 파생 정보다. 원본 값·수식·타입·계산
-        # 상태·참조 누락 사유는 조용히 제거하지 않고 그대로 재시도한다.
-        pass
-    return _render_formula_xml(
-        selection,
-        include_substitutions=False,
-        substitution_status="omitted_xml_size_limit",
-    )
+    return _export_formula_xml(selection, share_references=False)
 
 
 def formula_selection_to_ai_xml(selection: ExcelFormulaSelection) -> str:
@@ -199,21 +143,27 @@ def formula_selection_to_ai_xml(selection: ExcelFormulaSelection) -> str:
     links addresses within the existing snapshot and is explicitly inferred;
     no additional worksheet reads or recalculation are performed.
     """
+    return _export_formula_xml(selection, share_references=True)
+
+
+def _export_formula_xml(selection: ExcelFormulaSelection, *, share_references: bool) -> str:
     references = _validate_formula_selection(selection)
+    shared = references if share_references else None
     try:
         return _render_formula_xml(
             selection,
             include_substitutions=True,
             substitution_status=None,
-            shared_references=references,
+            shared_references=shared,
         )
     except FormulaXmlTooLargeError:
+        # Retry without derived substitutions, keeping the original formulas and references.
         pass
     return _render_formula_xml(
         selection,
         include_substitutions=False,
         substitution_status="omitted_xml_size_limit",
-        shared_references=references,
+        shared_references=shared,
     )
 
 
@@ -296,7 +246,7 @@ def _validate_formula_selection(
             validate_xml_text(cell.formula_a1)
         if cell.formula_r1c1 is not None:
             validate_xml_text(cell.formula_r1c1)
-        if cell.value_kind is not None and cell.value_kind not in _VALUE_KIND_TO_XML:
+        if cell.value_kind is not None and cell.value_kind not in _VALUE_KINDS:
             raise ValueError("셀 값 종류가 올바르지 않습니다")
         for issue in cell.reference_issues:
             if not isinstance(issue, str):
@@ -311,7 +261,7 @@ def _validate_formula_selection(
                 validate_xml_text(reference_cell.value)
             if (
                 reference_cell.value_kind is not None
-                and reference_cell.value_kind not in _VALUE_KIND_TO_XML
+                and reference_cell.value_kind not in _VALUE_KINDS
             ):
                 raise ValueError("참조 셀 값 종류가 올바르지 않습니다")
 
@@ -327,7 +277,7 @@ def _render_formula_xml(
 ) -> str:
     """Render one already validated selection under the hard byte cap."""
 
-    lines = _BoundedFormulaXmlLines(MAX_XML_BYTES)
+    lines = BoundedXmlLines(MAX_XML_BYTES, FormulaXmlTooLargeError)
     root_attributes = {
         "통합문서": selection.workbook,
         "시트": selection.sheet,
@@ -347,12 +297,12 @@ def _render_formula_xml(
         root_attributes["형식"] = "AI간결수식"
     if substitution_status is not None:
         root_attributes["값대입수식상태"] = substitution_status
-    _append_open_element(lines, "", "표범위", root_attributes)
+    _append_element(lines, "", "표범위", root_attributes, ending=">")
 
     reference_ids: dict[tuple[str, str], str] = {}
     if shared_references is not None:
         _append_formula_context(lines, selection)
-        _append_open_element(lines, "  ", "참조목록", {})
+        _append_element(lines, "  ", "참조목록", {}, ending=">")
         for index, (key, reference) in enumerate(shared_references.items(), 1):
             reference_id = f"r{index}"
             reference_ids[key] = reference_id
@@ -361,11 +311,12 @@ def _render_formula_xml(
 
     substituted_formula_characters = 0
     for row_index in range(selection.row_count):
-        _append_open_element(
+        _append_element(
             lines,
             "  ",
             "행",
             {"인덱스": str(row_index + 1)},
+            ending=">",
         )
         start = row_index * selection.column_count
         for cell in selection.cells[start : start + selection.column_count]:
@@ -373,7 +324,7 @@ def _render_formula_xml(
             if cell.value is not None:
                 attributes["값"] = cell.value
             if cell.value_kind is not None:
-                attributes["값종류"] = _VALUE_KIND_TO_XML[cell.value_kind]
+                attributes["값종류"] = cell.value_kind
             if cell.formula_a1 is not None:
                 attributes["수식"] = cell.formula_a1
             if cell.formula_r1c1 is not None:
@@ -406,13 +357,13 @@ def _render_formula_xml(
                 attributes["참조포함범위수"] = str(len(cell.references))
 
             if not cell.references:
-                _append_empty_element(lines, "    ", "셀", attributes)
+                _append_element(lines, "    ", "셀", attributes)
                 continue
 
-            _append_open_element(lines, "    ", "셀", attributes)
+            _append_element(lines, "    ", "셀", attributes, ending=">")
             for reference in cell.references:
                 if shared_references is not None:
-                    _append_empty_element(
+                    _append_element(
                         lines,
                         "      ",
                         "참조",
@@ -427,7 +378,7 @@ def _render_formula_xml(
 
 
 def _append_formula_reference(
-    lines: _BoundedFormulaXmlLines,
+    lines: BoundedXmlLines,
     indentation: str,
     reference: ExcelFormulaReference,
     reference_id: str | None = None,
@@ -436,16 +387,16 @@ def _append_formula_reference(
     if reference_id is not None:
         attributes["id"] = reference_id
     if not reference.cells:
-        _append_empty_element(lines, indentation, "참조범위", attributes)
+        _append_element(lines, indentation, "참조범위", attributes)
         return
-    _append_open_element(lines, indentation, "참조범위", attributes)
+    _append_element(lines, indentation, "참조범위", attributes, ending=">")
     for cell in reference.cells:
         cell_attributes = {"주소": cell.address}
         if cell.value is not None:
             cell_attributes["값"] = cell.value
         if cell.value_kind is not None:
-            cell_attributes["값종류"] = _VALUE_KIND_TO_XML[cell.value_kind]
-        _append_empty_element(
+            cell_attributes["값종류"] = cell.value_kind
+        _append_element(
             lines, indentation + "  ", "참조셀", cell_attributes
         )
     lines.append(indentation + "</참조범위>")
@@ -473,7 +424,7 @@ def _context_label(cell: ExcelSelectionCell) -> str | None:
 
 
 def _append_formula_context(
-    lines: _BoundedFormulaXmlLines, selection: ExcelFormulaSelection
+    lines: BoundedXmlLines, selection: ExcelFormulaSelection
 ) -> None:
     """Conservatively link simple headers/row labels to their original cells.
 
@@ -484,7 +435,7 @@ def _append_formula_context(
     attributes = {"상태": "미확인", "기준": "선택범위내단순헤더"}
     if selection.row_count < 2 or selection.column_count < 2:
         attributes["사유"] = "insufficient_rows_or_columns"
-        _append_empty_element(lines, "  ", "맥락", attributes)
+        _append_element(lines, "  ", "맥락", attributes)
         return
     try:
         first_row, first_column = _parse_cell_reference(selection.cells[0].address)
@@ -507,14 +458,14 @@ def _append_formula_context(
                 raise ValueError("nonrectangular cell addresses")
     except ValueError:
         attributes["사유"] = "ambiguous_cell_addresses"
-        _append_empty_element(lines, "  ", "맥락", attributes)
+        _append_element(lines, "  ", "맥락", attributes)
         return
 
     headers = selection.cells[: selection.column_count]
     labels = [_context_label(cell) for cell in headers]
     if None in labels or len(set(labels)) != len(labels):
         attributes["사유"] = "ambiguous_header_labels"
-        _append_empty_element(lines, "  ", "맥락", attributes)
+        _append_element(lines, "  ", "맥락", attributes)
         return
     # A second header band often consists of more text. Require an immediate
     # data-like cell beneath every candidate value-column label instead.
@@ -527,7 +478,7 @@ def _append_formula_context(
         for cell in second_row[1:]
     ):
         attributes["사유"] = "ambiguous_header_depth"
-        _append_empty_element(lines, "  ", "맥락", attributes)
+        _append_element(lines, "  ", "맥락", attributes)
         return
 
     row_labels = selection.cells[
@@ -543,9 +494,9 @@ def _append_formula_context(
     attributes["행항목상태"] = "추정" if have_row_labels else "미확인"
     if not have_row_labels:
         attributes["행항목사유"] = "ambiguous_row_labels"
-    _append_open_element(lines, "  ", "맥락", attributes)
+    _append_element(lines, "  ", "맥락", attributes, ending=">")
     for index, cell in enumerate(headers):
-        _append_empty_element(
+        _append_element(
             lines, "    ", "열제목",
             {
                 "원본셀": cell.address,
@@ -557,7 +508,7 @@ def _append_formula_context(
         )
     if have_row_labels:
         for index, cell in enumerate(row_labels, 1):
-            _append_empty_element(
+            _append_element(
                 lines, "    ", "행항목",
                 {
                     "원본셀": cell.address,
@@ -570,7 +521,7 @@ def _append_formula_context(
     lines.append("  </맥락>")
 
 
-def _serialized_empty_element(tag: str, attributes: dict[str, str]) -> str:
+def _serialize_start_tag(tag: str, attributes: dict[str, str], ending: str) -> str:
     """Serialize one trusted schema tag without ElementTree's large-value copies."""
 
     parts = [f"<{tag}"]
@@ -583,67 +534,23 @@ def _serialized_empty_element(tag: str, attributes: dict[str, str]) -> str:
     for name, value in attributes.items():
         escaped_value = escape(value, attribute_entities)
         parts.extend((" ", name, '="', escaped_value, '"'))
-    parts.append(" />")
+    parts.append(ending)
     return "".join(parts)
 
 
-def _serialized_open_element(tag: str, attributes: dict[str, str]) -> str:
-    serialized = _serialized_empty_element(tag, attributes)
-    if not serialized.endswith(" />"):
-        raise ValueError("XML 시작 태그를 만들 수 없습니다")
-    return serialized[:-3] + ">"
-
-
-def _append_empty_element(
-    lines: _BoundedFormulaXmlLines,
-    indentation: str,
-    tag: str,
-    attributes: dict[str, str],
-) -> None:
-    lines.ensure_minimum_line_characters(
-        _minimum_element_characters(
-            indentation, tag, attributes, closing_characters=3
-        )
-    )
-    lines.append(
-        indentation + _serialized_empty_element(tag, attributes)
-    )
-
-
-def _append_open_element(
-    lines: _BoundedFormulaXmlLines,
-    indentation: str,
-    tag: str,
-    attributes: dict[str, str],
-) -> None:
-    lines.ensure_minimum_line_characters(
-        _minimum_element_characters(
-            indentation, tag, attributes, closing_characters=1
-        )
-    )
-    lines.append(
-        indentation + _serialized_open_element(tag, attributes)
-    )
-
-
-def _minimum_element_characters(
+def _append_element(
+    lines: BoundedXmlLines,
     indentation: str,
     tag: str,
     attributes: dict[str, str],
     *,
-    closing_characters: int,
-) -> int:
-    # "<tag" + each ' name="value"' + either ">" or " />".
-    return (
-        len(indentation)
-        + 1
-        + len(tag)
-        + sum(
-            4 + len(name) + len(value)
-            for name, value in attributes.items()
-        )
-        + closing_characters
-    )
+    ending: str = " />",
+) -> None:
+    # Reserve the unescaped length before building any large escaped attribute.
+    minimum = len(indentation) + 1 + len(tag) + len(ending)
+    minimum += sum(4 + len(name) + len(value) for name, value in attributes.items())
+    lines.ensure_minimum_line_characters(minimum)
+    lines.append(indentation + _serialize_start_tag(tag, attributes, ending))
 
 
 def _calculation_result_status(selection: ExcelFormulaSelection) -> str:
