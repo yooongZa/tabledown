@@ -291,10 +291,12 @@ class FormulaAiExportTests(unittest.TestCase):
             ExcelSelectionCell("$B$1", "x", "=SUM(A1:A2048)", references=(reference,)),
         ))
         with patch.object(exporter, "MAX_XML_BYTES", 2000), patch.object(
-            exporter, "_serialize_start_tag", wraps=exporter._serialize_start_tag,
+            exporter.BoundedXmlLines, "element", autospec=True,
+            side_effect=exporter.BoundedXmlLines.element,
         ) as serializer:
             with self.assertRaises(FormulaXmlTooLargeError):
                 formula_selection_to_ai_xml(selection)
+        self.assertGreater(serializer.call_count, 0)
         self.assertLess(serializer.call_count, 30)
 
     def test_shared_reference_heavy_input_uses_less_utf8_bytes(self):

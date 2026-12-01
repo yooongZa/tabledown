@@ -1,10 +1,4 @@
-"""Expose generated Markdown to Chromium/Electron paste events, alongside HTML.
-
-Chromium's DataTransfer custom-data format is a little-endian base::Pickle:
-payload size, entry count, then UTF-16 strings with 32-bit lengths/alignment.
-See ui/base/clipboard/custom_data_helper.cc and base/pickle.cc in Chromium.
-This is unrelated to Python pickle; no executable objects are deserialized.
-"""
+"""Chromium DataTransfer custom data: a little-endian base::Pickle of UTF-16 pairs."""
 import struct
 
 MAC_WEB_CUSTOM_TYPE = "org.chromium.web-custom-data"
@@ -12,51 +6,53 @@ WINDOWS_WEB_CUSTOM_TYPE = "Chromium Web Custom MIME Data Format"
 _MAX_BYTES = 16 * 1024 * 1024
 
 
-def with_markdown(markdown: str, existing: bytes | None = None) -> bytes | None:
-    """Merge text/markdown, retaining other custom formats.
+def _read_string(raw, offset):
+    units, = struct.unpack_from("<I", raw, offset)
+    start = offset + 4
+    end = start + units * 2
+    aligned = (end + 3) & ~3
+    if aligned > len(raw):
+        raise ValueError("truncated Chromium string")
+    return raw[start:end].decode("utf-16-le"), aligned
 
-    Unknown/malformed or oversized data is left untouched by returning None.
-    Call before clearing the clipboard, under the writer's generation guard.
-    """
-    entries = {}
-    if existing is not None:
-        if len(existing) < 8 or len(existing) > _MAX_BYTES:
-            return None
-        size, count = struct.unpack_from("<II", existing)
-        end = 4 + size
-        if end > len(existing) or size < 4 or count > (size - 4) // 8:
-            return None
-        offset = 8
-        try:
-            for _ in range(count):
-                pair = []
-                for _ in range(2):
-                    if offset + 4 > end:
-                        return None
-                    length = struct.unpack_from("<I", existing, offset)[0] * 2
-                    offset += 4
-                    if offset + length > end:
-                        return None
-                    pair.append(existing[offset:offset + length].decode("utf-16-le"))
-                    offset += (length + 3) & ~3
-                key, value = pair
-                if key in entries:
-                    return None
-                entries[key] = value
-        except UnicodeError:
-            return None
-        if offset != end:
-            return None
-    entries["text/markdown"] = markdown
-    payload = bytearray(struct.pack("<I", len(entries)))
-    for key, value in entries.items():
-        for text in (key, value):
-            if len(text) > _MAX_BYTES // 2:
+
+def _pack_string(data):
+    return struct.pack("<I", len(data) // 2) + data + b"\0" * (-len(data) % 4)
+
+
+_MARKDOWN_KEY = _pack_string("text/markdown".encode("utf-16-le"))
+
+
+def with_markdown(markdown: str, existing: bytes | None = None) -> bytes | None:
+    """Replace just text/markdown, preserving the bytes of other valid MIME entries."""
+    raw = struct.pack("<II", 4, 0) if existing is None else existing
+    if not 8 <= len(raw) <= _MAX_BYTES or len(markdown) > _MAX_BYTES // 2:
+        return None
+    size, count = struct.unpack_from("<II", raw)
+    if size < 4 or size + 4 > len(raw) or count > (size - 4) // 8:
+        return None
+    raw = raw[:size + 4]
+    start = end = len(raw)  # Append if Markdown isn't already present.
+    offset = 8
+    seen = set()
+    try:
+        for _ in range(count):
+            entry = offset
+            key, offset = _read_string(raw, offset)
+            _, offset = _read_string(raw, offset)
+            if key in seen:
                 return None
-            data = text.encode("utf-16-le")
-            if len(payload) + 8 + len(data) > _MAX_BYTES:
-                return None
-            payload.extend(struct.pack("<I", len(data) // 2))
-            payload.extend(data)
-            payload.extend(b"\0" * (-len(data) % 4))
-    return struct.pack("<I", len(payload)) + payload
+            seen.add(key)
+            if key == "text/markdown":
+                start, end = entry, offset
+    except (ValueError, struct.error):
+        return None
+    if offset != len(raw):
+        return None
+
+    value = markdown.encode("utf-16-le")
+    size += len(_MARKDOWN_KEY) + 4 + len(value) + (-len(value) % 4) - (end - start)
+    if 4 + size > _MAX_BYTES:
+        return None
+    header = struct.pack("<II", size, count + (start == end))
+    return b"".join((header, raw[8:start], _MARKDOWN_KEY, _pack_string(value), raw[end:]))

@@ -958,6 +958,28 @@ class ExcelFormulaAdapterTests(unittest.TestCase):
             ("range_count_limit",),
         )
 
+    def test_read_and_budget_failures_follow_global_target_order(self):
+        selection = excel_formula.ExcelFormulaSelection(
+            "Book.xlsx", "Sheet1", "$F$1:$F$2", 2, 1,
+            (
+                excel_formula.ExcelSelectionCell("$F$1", "1", '=INDIRECT("X")+A1+B1:B3+C1+D1'),
+                excel_formula.ExcelSelectionCell("$F$2", "1", "=D1+C1+B1:B3+A1"),
+            ),
+        )
+        sheet = _ReferenceWorksheet({"$C$1": _ReferenceValueRange("$C$1", 1, row=1, column=3)})
+        workbook = types.SimpleNamespace(Worksheets=_ReferenceWorksheets({"Sheet1": sheet}))
+        with mock.patch.object(excel_formula, "MAX_REFERENCE_RANGES", 2), mock.patch.object(
+            excel_formula, "MAX_REFERENCE_RANGE_CELLS", 2
+        ):
+            result = excel_formula._enrich_formula_references(workbook, selection, max_value_characters=100)
+        self.assertEqual(sheet.range_calls, ["$A$1", "$C$1"])
+        for cell in result.cells:
+            self.assertEqual([ref.address for ref in cell.references], ["$C$1"])
+            self.assertFalse(cell.references_complete)
+        failures = ("read_failed", "range_size_limit", "range_count_limit")
+        self.assertEqual(result.cells[0].reference_issues, ("dynamic_reference", *failures))
+        self.assertEqual(result.cells[1].reference_issues, failures)
+
     def test_reference_value_text_limit_is_not_reported_as_read_failure(self):
         selection = excel_formula.ExcelFormulaSelection(
             "Budget.xlsx",

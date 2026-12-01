@@ -6,69 +6,26 @@ import time
 import rumps
 from PyObjCTools import AppHelper
 
+from . import __version__, diagnostics, login_item
 from .clipboard import (
-    ClipboardChangedError,
-    ClipboardWriteError,
-    RENDERED_TABLE_TYPES,
-    clipboard_change_count,
-    read_clipboard,
-    write_clipboard,
-    write_text_only_clipboard,
-    write_table_clipboard,
+    ClipboardChangedError, ClipboardWriteError, RENDERED_TABLE_TYPES, clipboard_change_count,
+    read_clipboard, write_clipboard, write_table_clipboard, write_text_only_clipboard,
 )
+from .converter.clipboard import convert_clipboard, markdown_paste_block as _markdown_paste_block
 from .converter.formula_export import (
-    FormulaXmlTooLargeError,
-    formula_copy_notice_key,
-    formula_selection_to_ai_xml,
-    MAX_XML_BYTES,
+    MAX_XML_BYTES, FormulaXmlTooLargeError, formula_copy_notice_key, formula_selection_to_ai_xml,
 )
 from .converter.html_to_md import (
-    MultipleTablesError,
-    bare_tables_to_markdown,
-    convert_document_tables,
-    forward_fill_key_columns,
-    html_has_content_outside_table,
-    html_table_to_markdown,
-    html_table_to_model,
-    office_document_markdown,
+    MultipleTablesError, forward_fill_key_columns, html_table_to_markdown, html_table_to_model,
 )
-from .converter.md_to_tsv import (
-    is_markdown_table,
-    markdown_table_to_html,
-    markdown_table_to_rows,
-)
-from .converter.table_xml import (
-    TableXmlTooLargeError,
-    is_table_xml,
-    table_xml_to_model,
-)
-from .i18n import (
-    SUPPORTED_LANGUAGES,
-    resolve_language,
-    save_preferred_language,
-    t,
-)
-from .excel_formula import (
-    ExcelFormulaError,
-    excel_is_frontmost,
-    read_stable_selected_excel_formulas,
-)
-from .excel_table import (
-    excel_table_selection_to_html,
-    excel_table_selection_to_xml,
-    read_stable_selected_excel_table,
-)
-from . import diagnostics
-from . import login_item
+from .converter.md_to_tsv import is_markdown_table, markdown_table_to_rows
+from .converter.table_xml import TableXmlTooLargeError, is_table_xml, table_xml_to_model
+from .excel_formula import ExcelFormulaError, excel_is_frontmost, read_stable_selected_excel_formulas
+from .excel_table import excel_table_selection_to_html, excel_table_selection_to_xml, read_stable_selected_excel_table
 from .hotkey import CMD, CONTROL, KEY_E, KEY_T, KEY_X, GlobalHotkeys
+from .i18n import SUPPORTED_LANGUAGES, resolve_language, save_preferred_language, t
 from .logger import log
-from . import __version__
-from .settings import (
-    load_fill_blanks,
-    load_welcome_shown,
-    save_fill_blanks,
-    save_welcome_shown,
-)
+from .settings import load_fill_blanks, load_welcome_shown, save_fill_blanks, save_welcome_shown
 
 
 GITHUB_URL = "https://github.com/yooongZa/tabledown"
@@ -86,9 +43,22 @@ class _ExplicitExportError(RuntimeError):
         super().__init__(code)
 
 
-def _markdown_paste_block(markdown: str) -> str:
-    """Return markdown padded so block parsers see a standalone table."""
-    return "\n" + markdown.strip() + "\n"
+def _selected_markdown(selection, fill_blanks):
+    """Prepare text and Excel HTML within the combined clipboard budget."""
+    table = excel_table_selection_to_html(selection)
+    markdown = _markdown_paste_block(html_table_to_markdown(
+        table, fill_merged_headers=fill_blanks, preserve_layout=True,
+    ))
+    prefix = '<html><head><meta charset="utf-8"><style>td{white-space:pre-wrap}</style></head><body>'
+    suffix = '</body></html>'
+    text_bytes = len(markdown.encode("utf-8"))
+    budget = MAX_MARKDOWN_EXPORT_BYTES - text_bytes - len(prefix) - len(suffix)
+    html = prefix + excel_table_selection_to_html(
+        selection, for_excel_paste=True, max_output_bytes=budget,
+    ) + suffix
+    if text_bytes + len(html.encode("utf-8")) > MAX_MARKDOWN_EXPORT_BYTES:
+        raise _ExplicitExportError("output_too_large")
+    return markdown, html
 
 
 class TabledownApp(rumps.App):
@@ -99,117 +69,23 @@ class TabledownApp(rumps.App):
     def __init__(self):
         log("app starting")
         self._clear_stale_status_item_visibility()
-        # Deliberately NOT persisted: the toggle is a session pause. Starting
-        # enabled every launch avoids "turned it off weeks ago, now 'broken'".
-        # (Policy: CLAUDE.md § 설정 영속성 정책 — fill_blanks/language persist.)
-        self.enabled = True
+        self.enabled = True  # A pause lasts for this session.
         self.fill_blanks = load_fill_blanks()
-        super().__init__(
-            "Tabledown",
-            icon=self._current_icon_path(),
-            template=True,
-            quit_button=None,
-        )
+        super().__init__("Tabledown", icon=self._current_icon_path(), template=True, quit_button=None)
         self.lang = resolve_language()
         log(f"language resolved to {self.lang}")
-        self._flash_timer = None  # icon flash in progress (success feedback)
-        # Serializes read/convert/write with explicit clipboard exports so a
-        # slow watcher conversion can never overwrite a newer manual result.
+        self._flash_timer = None
         self._clipboard_operation_lock = threading.Lock()
-        # Allow only one explicit XML export at a time so an older result can
-        # never finish after a newer request. NSAppleScript is main-thread-only,
-        # so the action first updates the busy UI and then defers the read to the
-        # next main-run-loop turn rather than executing inside the menu callback.
         self._explicit_export_lock = threading.Lock()
         self._explicit_export_active = None
+        self._create_menu()
 
-        self.toggle_item = rumps.MenuItem(
-            t("menu.toggle", self.lang),
-            callback=self.toggle,
-            key="t",
-        )
-        self.toggle_item.state = 1 if self.enabled else 0
-        self._show_cmd_ctrl_shortcut(self.toggle_item)
-        self.copy_xml_item = rumps.MenuItem(
-            t("menu.copy_xml", self.lang),
-            callback=self.copy_as_xml,
-            key="x",
-        )
-        self._show_cmd_ctrl_shortcut(self.copy_xml_item)
-        self.copy_excel_formulas_item = rumps.MenuItem(
-            t("menu.copy_excel_formulas", self.lang),
-            callback=self.copy_selected_excel_formulas,
-            key="e",
-        )
-        self._show_cmd_ctrl_shortcut(self.copy_excel_formulas_item)
-        self.fill_blanks_item = rumps.MenuItem(
-            t("menu.fill_blanks", self.lang),
-            callback=self.toggle_fill_blanks,
-        )
-        self.fill_blanks_item.state = 1 if self.fill_blanks else 0
-        self.fill_blanks_item._menuitem.setToolTip_(t("menu.fill_blanks_tooltip", self.lang))
-        self.language_item = rumps.MenuItem(t("menu.language", self.lang))
-        self.language_options = {}
-        for code in SUPPORTED_LANGUAGES:
-            item = rumps.MenuItem(
-                self._language_option_title(code),
-                callback=self._make_language_setter(code),
-            )
-            item.state = 1 if code == self.lang else 0
-            self.language_options[code] = item
-        self.language_item.update(list(self.language_options.values()))
-
-        self.login_item_supported = login_item.is_supported()
-        if self.login_item_supported:
-            self.login_item_menu = rumps.MenuItem(
-                t("menu.login_item", self.lang),
-                callback=self.toggle_login_item,
-            )
-            self.login_item_menu.state = 1 if login_item.is_enabled() else 0
-        else:
-            self.login_item_menu = None
-
-        # Support action: export a scrubbed local log for a bug report. Grouped
-        # with Help (support), not Settings — it's an action, not a preference.
-        self.diagnostics_item = rumps.MenuItem(
-            t("menu.diagnostics", self.lang),
-            callback=self.share_diagnostics,
-        )
-        self.help_item = rumps.MenuItem(t("menu.help", self.lang), callback=self.show_help)
-        self.quit_item = rumps.MenuItem(t("menu.quit", self.lang), callback=self.quit_app)
-
-        self.settings_item = rumps.MenuItem(t("menu.settings", self.lang))
-        settings_children = [self.fill_blanks_item, self.language_item]
-        if self.login_item_menu is not None:
-            settings_children.append(self.login_item_menu)
-        self.settings_item.update(settings_children)
-
-        # Order: actions, then preferences, then help/support/quit.
-        menu_items = [
-            self.toggle_item,
-            self.copy_xml_item,
-            self.copy_excel_formulas_item,
-            None,  # separator
-            self.settings_item,
-            None,  # separator
-            self.diagnostics_item,
-            self.help_item,
-        ]
-        menu_items.append(self.quit_item)
-        self.menu = menu_items
-
-        # --- Global hotkeys: ⌘⌃X -> XML, ⌘⌃T -> toggle, ⌘⌃E -> formulas ---
-        # Strong-ref on self so the Carbon callback trampoline survives GC. One
-        # handler dispatches all by id (see hotkey.py). Graceful: if a hotkey
-        # fails to register, its menu item still works.
+        # Carbon callbacks must stay alive until we unregister them.
         self.hotkeys = GlobalHotkeys()
         self.hotkeys.add(KEY_X, CMD | CONTROL, self._copy_as_xml_from_hotkey)
         self.hotkeys.add(KEY_T, CMD | CONTROL, self.toggle)
-        self.hotkeys.add(
-            KEY_E, CMD | CONTROL, self._copy_selected_excel_formulas_from_hotkey
-        )
+        self.hotkeys.add(KEY_E, CMD | CONTROL, self._copy_selected_excel_formulas_from_hotkey)
         self.hotkeys.register()
-
         self._stop_watcher = threading.Event()
         self._last_change_count = clipboard_change_count()
         self._watcher_thread = threading.Thread(
@@ -220,13 +96,54 @@ class TabledownApp(rumps.App):
         self._watcher_thread.start()
         log("clipboard watcher started")
 
-        # First-run welcome: scheduled on the run loop (fires after run()
-        # starts) so the alert never blocks startup; one-shot via the
-        # welcome_shown flag.
+        # Show the first-run welcome after the run loop starts.
         self._welcome_timer = None
         if not load_welcome_shown():
             self._welcome_timer = rumps.Timer(self._show_welcome_once, 1.5)
             self._welcome_timer.start()
+
+    def _create_menu(self):
+        self._menu_labels = []
+
+        def item(name, callback=None, key=None):
+            label = f"menu.{name}"
+            entry = rumps.MenuItem(t(label, self.lang), callback=callback, key=key)
+            self._menu_labels.append((entry, label))
+            if key:
+                self._show_cmd_ctrl_shortcut(entry)
+            return entry
+
+        self.toggle_item = item("toggle", self.toggle, "t")
+        self.toggle_item.state = self.enabled
+        self.copy_xml_item = item("copy_xml", self.copy_as_xml, "x")
+        self.copy_excel_formulas_item = item("copy_excel_formulas", self.copy_selected_excel_formulas, "e")
+        self.fill_blanks_item = item("fill_blanks", self.toggle_fill_blanks)
+        self.fill_blanks_item.state = self.fill_blanks
+        self.fill_blanks_item._menuitem.setToolTip_(t("menu.fill_blanks_tooltip", self.lang))
+        self.language_item = item("language")
+        self.language_options = {}
+        for code in SUPPORTED_LANGUAGES:
+            option = item(f"language.{code}", self._make_language_setter(code))
+            option.state = code == self.lang
+            self.language_options[code] = option
+        self.language_item.update(list(self.language_options.values()))
+
+        self.settings_item = item("settings")
+        settings = [self.fill_blanks_item, self.language_item]
+        self.login_item_supported = login_item.is_supported()
+        self.login_item_menu = None
+        if self.login_item_supported:
+            self.login_item_menu = item("login_item", self.toggle_login_item)
+            self.login_item_menu.state = login_item.is_enabled()
+            settings.append(self.login_item_menu)
+        self.settings_item.update(settings)
+        self.diagnostics_item = item("diagnostics", self.share_diagnostics)
+        self.help_item = item("help", self.show_help)
+        self.quit_item = item("quit", self.quit_app)
+        self.menu = [
+            self.toggle_item, self.copy_xml_item, self.copy_excel_formulas_item, None,
+            self.settings_item, None, self.diagnostics_item, self.help_item, self.quit_item,
+        ]
 
     @classmethod
     def _icon_path(cls, name: str):
@@ -236,10 +153,7 @@ class TabledownApp(rumps.App):
             module_path.parent / name,
         ]
         candidates.extend(parent / "Resources" / name for parent in module_path.parents)
-        for path in candidates:
-            if path.exists():
-                return str(path)
-        return None
+        return next((str(path) for path in candidates if path.exists()), None)
 
     def _current_icon_path(self):
         name = self.ICON_NAME if self.enabled else self.ICON_NAME_OFF
@@ -254,17 +168,7 @@ class TabledownApp(rumps.App):
 
     @staticmethod
     def _clear_stale_status_item_visibility():
-        """Strip leftover NSStatusItem visibility flags from NSUserDefaults.
-
-        Earlier 0.1.0 builds shipped a "hide menu bar icon" action that flipped
-        NSStatusItem's autosave-backed visibility flag to 0. Once set, the
-        LSUIElement app started invisible on every launch, leaving no UI to
-        bring it back. The action is gone in 0.1.1, but lingering "NSStatusItem
-        Visible*" keys would still hide the icon on first run of the new build.
-        Wiping any such key on startup makes the icon reappear, and because the
-        hide action no longer exists, autosave will only ever record the
-        visible state from here on.
-        """
+        """Remove obsolete autosave flags that hide the status item after an upgrade."""
         try:
             from Foundation import NSUserDefaults
             defaults = NSUserDefaults.standardUserDefaults()
@@ -283,14 +187,7 @@ class TabledownApp(rumps.App):
 
     @staticmethod
     def _show_cmd_ctrl_shortcut(item):
-        """Display "⌘⌃<key>" next to a menu item to advertise its global hotkey.
-
-        rumps' ``key=`` gives a Command-only equivalent; we OR in Control so the
-        text matches the Carbon hotkey (⌘⌃X / ⌘⌃T / ⌘⌃E). Purely cosmetic
-        discoverability — for a status-bar app the key equivalent only fires
-        while the menu is open; the real global trigger is the Carbon hotkey. So
-        never let this crash startup.
-        """
+        """Match the displayed key equivalent to the global Carbon shortcut."""
         try:
             from AppKit import NSCommandKeyMask, NSControlKeyMask
             item._menuitem.setKeyEquivalentModifierMask_(
@@ -301,24 +198,11 @@ class TabledownApp(rumps.App):
 
     # --- Localization ---
 
-    def _language_option_title(self, code: str) -> str:
-        return t(f"menu.language.{code}", self.lang)
-
     def _apply_language(self):
-        """Refresh every menu title for the current language."""
-        self.toggle_item.title = t("menu.toggle", self.lang)
+        for item, label in self._menu_labels:
+            item.title = t(label, self.lang)
         self._update_explicit_export_menu()
-        self.fill_blanks_item.title = t("menu.fill_blanks", self.lang)
         self.fill_blanks_item._menuitem.setToolTip_(t("menu.fill_blanks_tooltip", self.lang))
-        self.settings_item.title = t("menu.settings", self.lang)
-        self.language_item.title = t("menu.language", self.lang)
-        for code, item in self.language_options.items():
-            item.title = self._language_option_title(code)
-        if self.login_item_menu is not None:
-            self.login_item_menu.title = t("menu.login_item", self.lang)
-        self.diagnostics_item.title = t("menu.diagnostics", self.lang)
-        self.help_item.title = t("menu.help", self.lang)
-        self.quit_item.title = t("menu.quit", self.lang)
 
     def _make_language_setter(self, code: str):
         def _set_language(_sender):
@@ -329,7 +213,7 @@ class TabledownApp(rumps.App):
             log(f"language set to {code}")
             self._apply_language()
             for c, item in self.language_options.items():
-                item.state = 1 if c == code else 0
+                item.state = c == code
         return _set_language
 
     # --- Menu actions ---
@@ -341,7 +225,7 @@ class TabledownApp(rumps.App):
             # flipping so the watcher never sees enabled with a stale count.
             self._last_change_count = clipboard_change_count()
         self.enabled = not self.enabled
-        self.toggle_item.state = 1 if self.enabled else 0
+        self.toggle_item.state = self.enabled
         self.icon = self._current_icon_path()
         log(f"conversion {'enabled' if self.enabled else 'disabled'}")
 
@@ -351,22 +235,16 @@ class TabledownApp(rumps.App):
         actual = login_item.is_enabled()
         log(f"login item toggle requested -> {new_state}, actual={actual}")
         if self.login_item_menu is not None:
-            self.login_item_menu.state = 1 if actual else 0
+            self.login_item_menu.state = actual
 
     def toggle_fill_blanks(self, _sender):
         self.fill_blanks = not self.fill_blanks
-        self.fill_blanks_item.state = 1 if self.fill_blanks else 0
+        self.fill_blanks_item.state = self.fill_blanks
         save_fill_blanks(self.fill_blanks)
         log(f"fill blanks {'enabled' if self.fill_blanks else 'disabled'}")
 
     def copy_as_xml(self, _sender):
-        """Schedule a merge-aware XML export of the Excel selection.
-
-        The established stable-snapshot reader and exact XML serializer remain
-        unchanged. The busy menu state is applied before the main-thread-only
-        NSAppleScript read starts, one export runs at a time, and a newer user
-        clipboard copy cancels the final write.
-        """
+        """Export the current Excel selection with its displayed values and merges."""
         self._start_explicit_export(_EXPORT_TABLE)
 
     def copy_selected_excel_formulas(self, _sender):
@@ -380,13 +258,7 @@ class TabledownApp(rumps.App):
         self._start_hotkey_export(_EXPORT_FORMULAS)
 
     def _start_hotkey_export(self, export_kind: str) -> None:
-        """Run a global-shortcut export only while Excel is the active app.
-
-        A chord pressed in another app (Chrome showing Google Sheets, a chat
-        window) must not copy whatever range a background workbook last had
-        selected. The menu items stay available from any app: choosing one is
-        an explicit request for the Excel selection.
-        """
+        """Hotkeys require foreground Excel. Menu commands work from any app."""
         if excel_is_frontmost() is False:
             log("explicit export shortcut ignored: Excel is not frontmost")
             self._alert_explicit_export_error(export_kind, "excel_not_frontmost")
@@ -407,34 +279,20 @@ class TabledownApp(rumps.App):
             return
 
         try:
-            # Let an in-flight watcher finish first, then establish the exact
-            # clipboard generation this explicit action is allowed to replace.
+            # Pause the watcher under the same lock used to capture the generation.
             with self._clipboard_operation_lock:
-                # Publish the watcher-pause signal before releasing this lock.
-                # Otherwise an automatic rewrite can increment changeCount
-                # after the snapshot and falsely look like a new user copy.
                 self._explicit_export_active = export_kind
                 expected_change_count = clipboard_change_count()
             fill_blanks = self.fill_blanks
             self._set_explicit_export_busy(export_kind)
-            AppHelper.callAfter(
-                self._run_explicit_export,
-                export_kind,
-                expected_change_count,
-                fill_blanks,
-            )
+            AppHelper.callAfter(self._run_explicit_export, export_kind, expected_change_count, fill_blanks)
         except Exception as exc:  # noqa: BLE001 - scheduling failures are UI-safe
             self._explicit_export_lock.release()
             self._set_explicit_export_busy(None)
             log(f"start explicit XML export failed: {type(exc).__name__}")
             self._alert_explicit_export_error(export_kind, "execution_failed")
 
-    def _run_explicit_export(
-        self,
-        export_kind: str,
-        expected_change_count: int,
-        fill_blanks: bool,
-    ) -> None:
+    def _run_explicit_export(self, export_kind: str, expected_change_count: int, fill_blanks: bool) -> None:
         """Run the explicit export on the main thread where NSAppleScript is valid."""
         outcome = "error"
         error_code = "execution_failed"
@@ -460,37 +318,14 @@ class TabledownApp(rumps.App):
         try:
             if stop_event is not None and stop_event.is_set():
                 raise _ExplicitExportError("cancelled")
-            if export_kind == _EXPORT_MARKDOWN:
+            if export_kind in (_EXPORT_MARKDOWN, _EXPORT_TABLE):
                 selection = read_stable_selected_excel_table()
-                table_html = excel_table_selection_to_html(selection)
-                xml = _markdown_paste_block(html_table_to_markdown(
-                    table_html,
-                    fill_merged_headers=fill_blanks,
-                    preserve_layout=True,
-                ))
-                html_prefix = (
-                    '<html><head><meta charset="utf-8">'
-                    '<style>td{white-space:pre-wrap}</style></head><body>'
-                )
-                html_suffix = '</body></html>'
-                html_budget = (
-                    MAX_MARKDOWN_EXPORT_BYTES - len(xml.encode("utf-8"))
-                    - len((html_prefix + html_suffix).encode("utf-8"))
-                )
-                output_html = (
-                    html_prefix + excel_table_selection_to_html(
-                        selection, for_excel_paste=True,
-                        max_output_bytes=html_budget,
-                    ) + html_suffix
-                )
-                output_bytes = len(xml.encode("utf-8")) + len(output_html.encode("utf-8"))
-                if output_bytes > MAX_MARKDOWN_EXPORT_BYTES:
-                    raise _ExplicitExportError("output_too_large")
-            elif export_kind == _EXPORT_TABLE:
-                selection = read_stable_selected_excel_table()
-                xml = excel_table_selection_to_xml(selection, fill_blanks=fill_blanks)
-                if xml is None:
-                    raise _ExplicitExportError("no_table")
+                if export_kind == _EXPORT_MARKDOWN:
+                    text, output_html = _selected_markdown(selection, fill_blanks)
+                else:
+                    text = excel_table_selection_to_xml(selection, fill_blanks=fill_blanks)
+                    if text is None:
+                        raise _ExplicitExportError("no_table")
             else:
                 def check_formula_cancelled() -> None:
                     # Native reads finish cooperatively; never consume a newer
@@ -505,7 +340,7 @@ class TabledownApp(rumps.App):
                     check_cancelled=check_formula_cancelled,
                 )
                 check_formula_cancelled()
-                xml = formula_selection_to_ai_xml(selection)
+                text = formula_selection_to_ai_xml(selection)
                 notice_key = formula_copy_notice_key(selection)
 
             if stop_event is not None and stop_event.is_set():
@@ -514,20 +349,11 @@ class TabledownApp(rumps.App):
             with self._clipboard_operation_lock:
                 if stop_event is not None and stop_event.is_set():
                     raise _ExplicitExportError("cancelled")
-                if output_html is not None:
-                    write_table_clipboard(
-                        xml, output_html, mark_generated=True,
-                        expected_change_count=expected_change_count,
-                    )
+                if output_html is None:
+                    write_text_only_clipboard(text, mark_generated=True, expected_change_count=expected_change_count)
                 else:
-                    write_text_only_clipboard(
-                        xml,
-                        mark_generated=True,
-                        expected_change_count=expected_change_count,
-                    )
+                    write_table_clipboard(text, output_html, mark_generated=True, expected_change_count=expected_change_count)
 
-            # A notice describes successfully copied, incomplete context. Never
-            # show it before the writer has verified the clipboard contents.
             if export_kind == _EXPORT_FORMULAS:
                 log("copied selected Excel table with formulas as XML")
             else:
@@ -610,10 +436,7 @@ class TabledownApp(rumps.App):
             log(f"explicit XML status title update failed: {type(exc).__name__}")
         self._update_explicit_export_menu()
         enabled = export_kind is None
-        for item in (
-            self.copy_xml_item,
-            self.copy_excel_formulas_item,
-        ):
+        for item in (self.copy_xml_item, self.copy_excel_formulas_item):
             try:
                 item._menuitem.setEnabled_(enabled)
             except Exception as exc:  # noqa: BLE001 - state text is best effort
@@ -622,23 +445,12 @@ class TabledownApp(rumps.App):
     def _update_explicit_export_menu(self) -> None:
         """Apply localized normal/busy copy labels without losing active state."""
         active = getattr(self, "_explicit_export_active", None)
-        self.copy_xml_item.title = t(
-            "menu.copy_xml_busy" if active == _EXPORT_TABLE else "menu.copy_xml",
-            self.lang,
-        )
-        self.copy_excel_formulas_item.title = t(
-            (
-                "menu.copy_excel_formulas_busy"
-                if active == _EXPORT_FORMULAS
-                else "menu.copy_excel_formulas"
-            ),
-            self.lang,
-        )
-        for item, key in (
-            (self.copy_xml_item, "menu.copy_xml_tooltip"),
-            (self.copy_excel_formulas_item, "menu.copy_excel_formulas_tooltip"),
+        for item, kind, key in (
+            (self.copy_xml_item, _EXPORT_TABLE, "menu.copy_xml"),
+            (self.copy_excel_formulas_item, _EXPORT_FORMULAS, "menu.copy_excel_formulas"),
         ):
-            item._menuitem.setToolTip_(t(key, self.lang))
+            item.title = t(key + "_busy" if active == kind else key, self.lang)
+            item._menuitem.setToolTip_(t(key + "_tooltip", self.lang))
 
     def _safe_alert(self, title: str, message: str):
         """rumps.alert that never lets a UI failure propagate into the run loop."""
@@ -650,14 +462,7 @@ class TabledownApp(rumps.App):
     # --- Success flash ---
 
     def _flash_icon_success(self, duration: float = 1.0):
-        """Swap the menu bar icon to a checkmark briefly, then restore it.
-
-        ``duration`` defaults to 1.0s for the deliberate XML action; the
-        background watcher passes a shorter value so the every-copy feedback
-        stays unobtrusive. MUST run on the main thread (the watcher hops here
-        via AppHelper.callAfter) — touching ``self.icon`` or creating a
-        rumps.Timer off the main run loop is not safe.
-        """
+        """Show the success icon briefly. Call on the main run loop."""
         path = self._icon_path(self.ICON_NAME_CHECK)
         if path is None:
             return
@@ -676,16 +481,7 @@ class TabledownApp(rumps.App):
 
     @staticmethod
     def _clipboard_table_model(content, fill_blanks=False):
-        """Extract a ``(header_levels, data_rows)`` model from text/HTML content.
-
-        The explicit Excel-selection action supplies synthesized merge-aware
-        HTML.  The XML and Markdown branches remain as conservative converter
-        helpers and regression fixtures; the action deliberately does not fall
-        back to stale clipboard content. ``header_levels`` is one list per
-        header level so multi-level group headers survive. When ``fill_blanks``
-        is set, blank cells in the left grouping columns are forward-filled (see
-        forward_fill_key_columns) — the user-controlled option, off by default.
-        """
+        """Read the legacy HTML, XML or Markdown model, in that order."""
         html = content.get("html", "")
         text = content.get("text", "")
         model = None
@@ -721,12 +517,7 @@ class TabledownApp(rumps.App):
         return header_levels, data_rows
 
     def show_help(self, _):
-        """Help alert: usage text, the running version, and a GitHub button.
-
-        The version in the title is the only place a user can read it (there is
-        no About window) — needed for bug reports. The legacy NSAlert API rumps
-        wraps returns -1 (NSAlertOtherReturn) for the third button.
-        """
+        """Show usage and version. NSAlert returns -1 for the GitHub button."""
         try:
             response = rumps.alert(
                 title=f"Tabledown v{__version__}",
@@ -740,13 +531,7 @@ class TabledownApp(rumps.App):
             self._open_github()
 
     def share_diagnostics(self, _sender):
-        """Write a scrubbed local log and reveal it in Finder for a bug report.
-
-        Local only — nothing is sent anywhere. Touches no clipboard, so it can't
-        race the watcher. On export failure we do NOT fall back to revealing the
-        raw Tabledown.log: that file is unscrubbed and the user would attach it
-        believing it was sanitized.
-        """
+        """Reveal the scrubbed report in Finder when export succeeds."""
         path = diagnostics.export_diagnostics()
         if path is None:
             self._safe_alert(
@@ -774,9 +559,7 @@ class TabledownApp(rumps.App):
         cls._open_url(GITHUB_URL)
 
     def _show_welcome_once(self, timer):
-        """First-run pointer: the app is menu-bar-only, so a fresh install
-        otherwise looks like nothing happened. Marked shown before presenting
-        so a failing alert can never loop the welcome on every launch."""
+        """Mark the welcome as shown before opening the first-run alert."""
         timer.stop()
         save_welcome_shown(True)
         self._safe_alert(
@@ -795,16 +578,11 @@ class TabledownApp(rumps.App):
     def _watch_clipboard(self):
         while not self._stop_watcher.is_set():
             time.sleep(0.1)
-            if not self.enabled:
-                continue
-            if getattr(self, "_explicit_export_active", None) is not None:
+            if not self.enabled or getattr(self, "_explicit_export_active", None) is not None:
                 continue
 
             current_change_count = clipboard_change_count()
-            if current_change_count == self._last_change_count:
-                continue
-
-            if self._augment_clipboard():
+            if current_change_count != self._last_change_count and self._augment_clipboard():
                 self._last_change_count = current_change_count
 
     def _augment_clipboard(self):
@@ -817,24 +595,15 @@ class TabledownApp(rumps.App):
                 if getattr(self, "_explicit_export_active", None) is not None:
                     return False
                 source_change_count = clipboard_change_count()
-                content = read_clipboard()
-                updated = self._converted_clipboard(content)
+                updated = self._converted_clipboard(read_clipboard())
                 if updated is None:
                     return True
 
                 write_clipboard(
-                    **updated,
-                    mark_generated=True,
-                    expected_change_count=source_change_count,
+                    **updated, mark_generated=True, expected_change_count=source_change_count,
                 )
             log("clipboard formats updated")
-            # Make the otherwise-invisible background rewrite observable: a brief
-            # icon checkmark so the user knows a table they copied was converted
-            # (and can connect an unexpected paste to Tabledown, find the pause
-            # toggle, etc.). Shorter than the manual XML flash since it fires on
-            # every table copy. We run on the watcher thread, so hop to the main
-            # thread before touching the icon. The mark_generated write above
-            # makes the next watcher tick a no-op, so this never flash-loops.
+            # The watcher runs off the main thread. UI updates belong on the main run loop.
             AppHelper.callAfter(self._flash_icon_success, 0.5)
             return True
         except ClipboardChangedError:
@@ -848,84 +617,11 @@ class TabledownApp(rumps.App):
             return True
 
     def _converted_clipboard(self, content):
-        """Return clipboard formats to write, or None when no update is needed.
+        return convert_clipboard(
+            content, bool(getattr(self, "fill_blanks", False)),
+            drop_key="drop_types", rendered_formats=RENDERED_TABLE_TYPES, log=log,
+        )
 
-        The branch logic here encodes hard-won clipboard invariants — see the
-        "클립보드 변환 불변식 (회귀 금지)" section in CLAUDE.md before changing
-        it. In short: never strip the HTML slot for web tables or documents,
-        and only apply the strict cell-count check to html-less text.
-        """
-        if content.get("generated"):
-            return None
-
-        html = content.get("html", "")
-        text = content.get("text", "")
-        has_html_table = bool(html) and "<table" in html.lower()
-
-        # An accompanying HTML <table> is independent proof of a real table, so
-        # skip the strict cell-count check (which only guards html-less text
-        # that merely looks like a table). text+html is already multi-format —
-        # leave it untouched so the destination picks its own format
-        # (Excel -> table, markdown editor -> text).
-        if text and is_markdown_table(text, strict=not has_html_table):
-            if has_html_table:
-                return None
-            log("detected markdown table")
-            return {
-                "text": text,
-                "html": markdown_table_to_html(text),
-                "markdown": text,
-            }
-
-        # Same opt-in toggle as the XML path: when on, forward-fill the merged
-        # header frame so a group-header band / left key column carry their value
-        # instead of leaving blanks (value cells stay blank). getattr guards the
-        # static-call test path (self is None) — defaults to off. See
-        # _fill_header_frame.
-        fill = bool(getattr(self, "fill_blanks", False))
-
-        if has_html_table:
-            # A table embedded in a document (headings, paragraphs, lists):
-            # render its tables as Markdown in the text slot but KEEP the
-            # original HTML slot. A Markdown editor reading text gets Markdown
-            # tables; rich editors (Word, Excel) still read the original
-            # <table> from HTML and paste a real table. Only RENDERED image
-            # formats are dropped, never the HTML.
-            if html_has_content_outside_table(html):
-                # Office documents get minimal Markdown (headings, lists,
-                # links) that is also offered as text/markdown: Obsidian's own
-                # conversion would give their header-less tables an empty
-                # header row. Other documents are left to the destination.
-                office = office_document_markdown(html, fill)
-                converted = office or convert_document_tables(html, fill)
-                if not converted.strip() or converted.strip() == text.strip():
-                    return None
-                log("detected table in document")
-                updated = {"text": converted, "drop_types": RENDERED_TABLE_TYPES}
-                if office:
-                    updated["markdown"] = office
-                return updated
-            # A bare table (Excel/Sheets): put a Markdown table in the text slot
-            # but KEEP the original HTML <table>. A Markdown editor reading text
-            # gets Markdown; Excel/Word reading HTML still paste a real table, so
-            # one copy works for every destination (same rule as web tables and
-            # documents). Only RENDERED image formats are dropped, never HTML.
-            markdown = bare_tables_to_markdown(html, fill)
-            if markdown is None:
-                return None
-            if text.strip() == markdown.strip():
-                return None
-            log("detected html table")
-            block = _markdown_paste_block(markdown)
-            # Obsidian reads text/markdown before HTML (invariant 3-M); cell
-            # links are kept as [text](url), so every bare table gets it.
-            return {
-                "text": block,
-                "markdown": block,
-                "drop_types": RENDERED_TABLE_TYPES,
-            }
-
-        return None
 
 def main():
     # Capture failures that otherwise vanish (watcher-thread exceptions, native

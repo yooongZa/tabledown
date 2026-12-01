@@ -1,162 +1,72 @@
-"""Read displayed Excel values and merges without touching the clipboard.
-
-The immutable model and XML serializer are shared with macOS. COM access is
-read-only, bounded to 10,000 cells, and succeeds only after two equal snapshots.
-"""
+"""Read Excel's displayed text and complete merges from a stable selection."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
 
 from tablemark.converter.formula_export import MAX_SNAPSHOT_READS, MAX_VALUE_CHARACTERS
-from tablemark.excel_formula import ExcelFormulaError, _rectangle_bounds
-from tablemark.excel_table import (
-    ExcelTableSelection,
-    excel_table_selection_to_xml,
-)
-from . import excel_formula as formulas
-
-
-class _TableReadError(Exception):
-    """Known Windows reader status; never contains workbook contents."""
-    def __init__(self, code: str):
-        self.code = code
-        super().__init__(code)
+from tablemark.excel_formula import ExcelFormulaError, _Rect, _rectangle_bounds
+from tablemark.excel_table import ExcelTableSelection, excel_table_selection_to_xml
+from . import excel_formula as com
 
 
 @dataclass(frozen=True)
-class ExcelTableResult:
-    code: str
-    selection: ExcelTableSelection | None = None
-
-    @property
-    def ok(self) -> bool:
-        return self.code == formulas.SUCCESS and self.selection is not None
+class ExcelTableResult(com.ReadResult[ExcelTableSelection]):
+    """Displayed table or a content-free failure code."""
 
 
-def read_selected_excel_table(
-    *, is_cancelled: Callable[[], bool] | None = None,
-) -> ExcelTableResult:
-    initialized = False
-    try:
-        pythoncom, client = formulas._load_com_modules()
-        pythoncom.CoInitialize()
-        initialized = True
-        return ExcelTableResult(formulas.SUCCESS, _read_initialized(client, is_cancelled))
-    except (ExcelFormulaError, _TableReadError) as exc:
-        return ExcelTableResult(exc.code)
-    except formulas._FormulaTextTooLarge:
-        return ExcelTableResult(formulas.TOO_MUCH_TEXT)
-    except formulas._FormulaSnapshotChanged:
-        return ExcelTableResult(formulas.SELECTION_CHANGED)
-    except Exception:
-        # COM messages can contain workbook values; return only a known code.
-        return ExcelTableResult(formulas.COM_FAILURE)
-    finally:
-        if initialized:
-            try:
-                pythoncom.CoUninitialize()
-            except Exception:
-                pass
+def read_selected_excel_table(*, is_cancelled=None) -> ExcelTableResult:
+    return com.read_with_com(ExcelTableResult, _read_table, is_cancelled)
 
 
-def read_stable_selected_excel_table(
-    *, max_reads: int = MAX_SNAPSHOT_READS,
-    is_cancelled: Callable[[], bool] | None = None,
-) -> ExcelTableResult:
-    if max_reads < 2:
-        raise ValueError("max_reads must be at least 2")
-    previous = None
-    for attempt in range(max_reads):
-        result = read_selected_excel_table(is_cancelled=is_cancelled)
-        if not result.ok:
-            if result.code == formulas.SELECTION_CHANGED and attempt + 1 < max_reads:
-                previous = None
-                continue
-            return result
-        if result.selection == previous:
-            return result
-        previous = result.selection
-    return ExcelTableResult(formulas.SELECTION_CHANGED)
+def read_stable_selected_excel_table(*, max_reads=MAX_SNAPSHOT_READS, is_cancelled=None) -> ExcelTableResult:
+    return com.stable_read(read_selected_excel_table, ExcelTableResult, max_reads, is_cancelled=is_cancelled)
 
 
-def _read_initialized(client, is_cancelled) -> ExcelTableSelection:
+def _read_table(client, is_cancelled):
     def check_cancelled():
         if is_cancelled is not None and is_cancelled():
-            raise _TableReadError("clipboard_changed")
+            raise com.ReadFailure("clipboard_changed")
 
     check_cancelled()
-    pids = formulas._visible_excel_process_ids()
-    if not pids:
-        raise _TableReadError(formulas.EXCEL_NOT_RUNNING)
-    if len(pids) != 1:
-        raise _TableReadError(formulas.MULTIPLE_INSTANCES)
-    try:
-        excel = client.GetActiveObject("Excel.Application")
-    except Exception:
-        raise _TableReadError(formulas.EXCEL_NOT_RUNNING) from None
-    if formulas._window_process_id(excel.Hwnd) not in pids:
-        raise _TableReadError(formulas.MULTIPLE_INSTANCES)
-    selection = excel.Selection
-    try:
-        areas = formulas._count(selection.Areas)
-    except Exception:
-        raise _TableReadError(formulas.SELECTION_NOT_RANGE) from None
-    if areas != 1:
-        raise _TableReadError(formulas.MULTIPLE_AREAS)
-    identity = formulas._selection_identity(selection)
-    workbook, sheet, address, count, _, rows, columns, start_row, start_column = identity
-    if count > formulas.MAX_SELECTION_CELLS:
-        raise _TableReadError(formulas.TOO_LARGE)
-    if rows < 1 or columns < 1 or rows * columns != count:
-        raise _TableReadError(formulas.SELECTION_NOT_RANGE)
-    raw = formulas._read_bulk_values(
-        selection, row_count=rows, column_count=columns,
-        max_value_characters=MAX_VALUE_CHARACTERS,
-    )
-    # Excel returns Null for mixed contents/formats. A scalar Text allows a
-    # uniform range to be read once, including the common 10,000-cell boundary.
-    uniform_text = selection.Text
+    excel, selection = com.active_range(client, empty_area_error=com.MULTIPLE_AREAS)
+    identity = com._selection_identity(selection)
+    book, sheet, address, count, _, rows, columns, row, column = identity
+    com.require(count <= com.MAX_SELECTION_CELLS, com.TOO_LARGE)
+    com.require(min(rows, columns) >= 1 and rows * columns == count, com.SELECTION_NOT_RANGE)
+    raw_values = com._read_bulk_values(selection, rows, columns, MAX_VALUE_CHARACTERS)
+    # Excel returns Null for mixed formats or merges. A uniform unmerged range
+    # needs only one Text read, even at the 10,000-cell limit.
+    uniform = selection.Text
     has_merges = selection.MergeCells not in (False, 0)
-    values = []
-    merges = set()
-    covered = set()
-    characters = 0
-    cells = iter(selection.Cells) if uniform_text is None or has_merges else None
-    for index, raw_value in enumerate(raw):
+    cells = iter(selection.Cells) if uniform is None or has_merges else None
+    rect = _Rect(row, column, row + rows - 1, column + columns - 1)
+    values, merges, covered = [], {}, set()
+    remaining = MAX_VALUE_CHARACTERS
+    for index, (_, kind) in enumerate(raw_values):
         if index % 32 == 0:
             check_cancelled()
         cell = next(cells) if cells is not None else None
-        row, column = start_row + index // columns, start_column + index % columns
-        if has_merges and (row, column) not in covered:
+        down, across = divmod(index, columns)
+        if has_merges and (row + down, column + across) not in covered:
             merge = str(cell.MergeArea.Address)
-            r1, c1, r2, c2 = _rectangle_bounds(merge)
-            if r1 != r2 or c1 != c2:
-                if (r1 < start_row or c1 < start_column
-                        or r2 >= start_row + rows or c2 >= start_column + columns):
-                    raise _TableReadError("partial_merge")
-                merges.add(merge)
-                covered.update((r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1))
-        if raw_value.kind == "blank":
-            value = None
-        else:
-            text = uniform_text if uniform_text is not None else cell.Text
-            if not isinstance(text, str):
-                raise _TableReadError(formulas.COM_FAILURE)
-            if text and set(text) == {"#"} and raw_value.kind != "text":
-                raise _TableReadError("display_overflow")
-            value = text
-        characters += len(value or "")
-        if characters > MAX_VALUE_CHARACTERS:
-            raise _TableReadError(formulas.TOO_MUCH_TEXT)
+            bounds = _rectangle_bounds(merge)
+            if bounds.row_count * bounds.column_count > 1:
+                com.require(rect.contains(bounds), "partial_merge")
+                merges[merge] = bounds
+                covered.update(bounds.coordinates())
+        value = None
+        if kind != "blank":
+            value = uniform if uniform is not None else cell.Text
+            com.require(isinstance(value, str), com.COM_FAILURE)
+            if kind != "text" and value and not value.strip("#"):
+                raise com.ReadFailure("display_overflow")
+            remaining -= len(value)
+            com.require(remaining >= 0, com.TOO_MUCH_TEXT)
         values.append(value)
     check_cancelled()
-    if formulas._selection_identity(excel.Selection) != identity:
-        raise _TableReadError(formulas.SELECTION_CHANGED)
-    return ExcelTableSelection(
-        workbook, sheet, address, rows, columns, tuple(values),
-        tuple(sorted(merges, key=_rectangle_bounds)),
-    )
+    com.require(com._selection_identity(excel.Selection) == identity, com.SELECTION_CHANGED)
+    return ExcelTableSelection(book, sheet, address, rows, columns, tuple(values),
+                               tuple(sorted(merges, key=merges.__getitem__)))
 
 
 def selection_to_xml(selection: ExcelTableSelection, *, fill_blanks: bool) -> str:

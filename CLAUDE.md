@@ -30,7 +30,7 @@ Tabledown 은 macOS 메뉴바 앱으로, 클립보드를 감시하며 **Excel/Sh
 
 ### 변환 코드 — 공유 vs 중복 (수정 시 동기화 판단)
 - **순수 변환 로직은 공유**: `windows/tabledown_windows/conversion.py` 는 `tablemark.converter`(`html_to_md`·`md_to_tsv` 등)를 **import 해서 쓴다**(로직 복제 아님). 따라서 `tablemark/converter/` 를 고치면 **양쪽에 자동 반영**된다.
-- **클립보드 슬롯 결정은 각 플랫폼에 별도로 존재(미러)**: 어느 슬롯을 보강/drop 할지 정하는 오케스트레이션은 macOS `tablemark/app.py` 의 `_converted_clipboard` 와 Windows `conversion.py` 의 `converted_clipboard` **두 곳**에 각각 있다. **이 결정 로직(불변식 0~5)을 한쪽에서 고치면 다른 쪽도 수동 동기화**해야 한다.
+- 두 플랫폼은 `tablemark/converter/clipboard.py`의 `convert_clipboard`에서 일반 텍스트·HTML·브라우저용 Markdown을 언제 보강할지 결정한다. macOS와 Windows의 호출부는 각 운영체제의 클립보드 형식 이름과 제거할 이미지 형식을 전달한다. 불변식 0~5를 바꾸면 양쪽 클립보드 기록기와 실제 붙여넣기를 확인한다.
 
 ### 버전은 플랫폼별 2-트랙 (독립 버저닝)
 - macOS: `tablemark/__init__.py` (`__version__`, 현재 **0.6.x** 트랙).

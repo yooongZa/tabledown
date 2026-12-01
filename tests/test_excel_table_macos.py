@@ -30,6 +30,7 @@ from tablemark.excel_formula import (
 )
 from tablemark.excel_table import (
     EXCEL_TABLE_SCRIPT,
+    _TABLE_HANDLERS,
     MAX_HASH_LITERAL_FALLBACK_CELLS,
     MAX_TABLE_SELECTION_CELLS,
     TABLE_RESULT_STATUS,
@@ -219,6 +220,17 @@ class ExcelTableReaderTests(unittest.TestCase):
                 return None
 
         self.assertEqual(_descriptor_to_python(EmptyListDescriptor()), [])
+
+    @unittest.skipUnless(Path("/Applications/Microsoft Excel.app").exists(), "Excel terminology required")
+    def test_value_encoding_with_excel_terminology(self):
+        # Excel's dictionary can turn a local variable into an application property.
+        # Execute the actual string handlers without opening a workbook.
+        script = (
+            'using terms from application "Microsoft Excel"\n'
+            + _TABLE_HANDLERS
+            + '\nreturn my joinValueTexts({"aa", "b\ue000c"})\nend using terms from'
+        )
+        self.assertEqual(NSAppleScriptExecutor().run(script), "aa\ue000b\ue001dc")
 
     @unittest.skipUnless(
         Path("/Applications/Microsoft Excel.app").exists(),
