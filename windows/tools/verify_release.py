@@ -61,7 +61,7 @@ def verify():
     import win32con
     from tabledown_windows import __version__
     from tabledown_windows.html_clipboard import build_cf_html
-    from tabledown_windows.win_clipboard import HTML_FORMAT_ID, WEB_CUSTOM_FORMAT_ID, read_clipboard
+    from tabledown_windows.win_clipboard import HTML_FORMAT_ID, WEB_CUSTOM_FORMAT_ID, has_generated_marker, read_clipboard
     from tablemark.web_clipboard import with_markdown
     from tablemark.converter.md_to_tsv import markdown_table_to_rows
 
@@ -184,7 +184,7 @@ def verify():
 
                 html = '<table><tr><td>항목</td><td>값</td></tr><tr><td>A</td><td>한글 😀 앞<span style="mso-spacerun:yes">\u00a0\r\n  </span>공백<br>\r\n<br>\r\n뒤</td></tr></table>'
                 seed("source table", html)
-                wait_for(lambda: read_clipboard().get("generated"), "HTML conversion timed out", process)
+                wait_for(has_generated_marker, "HTML conversion timed out", process)
                 copied = read_clipboard()
                 assert copied["html"] == html
                 assert markdown_table_to_rows(copied["text"]) == [["항목", "값"], ["A", "한글 😀 앞 공백\n\n뒤"]]
@@ -200,7 +200,7 @@ def verify():
 
                 markdown = '| 항목 | 값 |\n| --- | --- |\n| 한글 😀 | A\\|B |'
                 seed(markdown)
-                wait_for(lambda: read_clipboard().get("generated"), "Markdown conversion timed out", process)
+                wait_for(has_generated_marker, "Markdown conversion timed out", process)
                 copied = read_clipboard()
                 assert copied["text"] == markdown and "A|B" in copied["html"] and "한글 😀" in copied["html"]
                 report["checks"]["native_markdown_to_html_unicode_literal_pipe"] = True
@@ -219,7 +219,7 @@ def verify():
                 toggle()
                 wait_for(lambda: "conversion enabled" in logs(), "Resume hotkey timed out", process)
                 seed("resumed table", html)
-                wait_for(lambda: read_clipboard().get("generated"), "Resume conversion timed out", process)
+                wait_for(has_generated_marker, "Resume conversion timed out", process)
                 report["checks"]["native_pause_resume_hotkey"] = True
                 assert "Traceback" not in logs() and "clipboard update failed" not in logs()
                 (DIST / "release-smoke.log").write_text(logs(), encoding="utf-8")
