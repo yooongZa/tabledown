@@ -13,4 +13,4 @@
 # formula safeguards, direct-selection general XML, and scoped blank-fill UI.
 # 0.3.4: Cell links, Word documents and minimum table size in automatic Markdown;
 # XML shortcuts read Excel only while it is in front.
-__version__ = "0.3.5"
+__version__ = "0.3.6"
