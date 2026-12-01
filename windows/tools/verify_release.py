@@ -170,7 +170,7 @@ def verify():
                 assert "windows global hotkey registered" in logs()
                 # This log is emitted after the frozen WinRT import succeeded;
                 # unpackaged EXEs are expected to have no StartupTask identity.
-                assert "StartupTask read failed:" in logs()
+                assert "StartupTask unavailable: [WinError -2147023728]" in logs()
                 report["checks"]["frozen_app_start_and_winrt_import"] = True
                 second = subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
                 try:
