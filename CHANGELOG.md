@@ -22,6 +22,9 @@
 - Windows에서 Excel이 클립보드에 HTML 표를 제공했다고 알린 뒤 실제 데이터를 읽는 데 실패하면, 같은 복사본을 0.1·0.2·0.4·0.8초 간격으로 최대 네 번 다시 읽는다. 새 복사본이 들어오면 그 복사본을 먼저 처리한다. 재시도를 모두 소진하면 마지막 Windows 함수명과 오류 코드를 한 번 기록한다.
 - Windows 11에서 포트 테스트 148개와 공통 테스트 82개가 통과했다. 실제 Excel 범위 복사 네 건에서 자동 감시가 기록한 표를 Obsidian과 Excel에 각각 두 번 붙여 확인했다. 별도 시험에서 같은 복사본의 HTML 읽기를 두 번 실패시켰을 때 수정한 감시기가 한 번만 기록했고, Obsidian에 저장한 표와 읽기 화면의 값이 원본과 일치했다. 새 복사본 우선 처리, 재시도 소진, 쓰기 실패 시 추가 기록 방지는 단위 테스트로 확인했다. 실기기 기록은 `outputs/windows-read-retry/windows/runs/`의 `20261201-193638-ab07140a`와 `20261201-193834-867e9243`에 있다.
 
+- [Windows 0.3.6](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.6)을 GitHub에 공개하고, 공개 파일 5개를 다시 내려받아 SHA-256이 빌드 결과와 일치하는지 확인했다. Windows 러너에서 [GitHub 배포용](https://github.com/yooongZa/tabledown/actions/runs/46632329343)과 [Microsoft Store 제출용](https://github.com/yooongZa/tabledown/actions/runs/46632328809) 패키지를 각각 실행해 검사했다. 두 빌드의 앱 소스는 태그 `21058cc`와 같고, 빌드 커밋 `5dbf85a`에는 패키지 검사 스크립트 수정이 포함됐다.
+- Microsoft Store에 Windows x64 패키지 `0.3.6.0`과 한국어·영어 업데이트 안내를 제출했다. Partner Center에서 제출 10의 상태 `In certification`를 확인했다.
+
 ## [0.6.5] (macOS) · [0.3.5] (Windows) - 2026-11-28
 
 - macOS·Windows에서 표 두 개 이상을 함께 복사할 때 첫 표만 Markdown에 남던 문제를 고쳤다. 표 사이에 글이 없어도 빈 줄로 구분해 원래 순서대로 변환한다. Excel에서 한 칸·한 행·한 열만 복사하면 원래 값을 유지한다.
