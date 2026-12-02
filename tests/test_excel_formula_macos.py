@@ -1449,11 +1449,11 @@ class AppFormulaActionTests(unittest.TestCase):
         ):
             app.copy_selected_excel_formulas(None)
 
-    def test_formula_action_uses_cmd_ctrl_e_globally_and_in_menu(self):
+    def test_formula_action_uses_ctrl_comma_globally_and_in_menu(self):
         from AppKit import NSCommandKeyMask, NSControlKeyMask
 
         from tablemark.app import TabledownApp
-        from tablemark.hotkey import CMD, CONTROL, KEY_E, KEY_T, KEY_X
+        from tablemark.hotkey import CMD, CONTROL, KEY_COMMA, KEY_T, KEY_X
 
         with (
             patch.object(TabledownApp, "_clear_stale_status_item_visibility"),
@@ -1467,7 +1467,7 @@ class AppFormulaActionTests(unittest.TestCase):
         ):
             app = TabledownApp()
 
-        self.assertEqual(app.copy_excel_formulas_item._menuitem.keyEquivalent(), "e")
+        self.assertEqual(app.copy_excel_formulas_item._menuitem.keyEquivalent(), ",")
         self.assertEqual(
             app.copy_xml_item.title,
             "Copy as XML",
@@ -1490,7 +1490,7 @@ class AppFormulaActionTests(unittest.TestCase):
         )
         self.assertEqual(
             app.copy_excel_formulas_item._menuitem.keyEquivalentModifierMask(),
-            NSCommandKeyMask | NSControlKeyMask,
+            NSControlKeyMask,
         )
         self.assertEqual(
             hotkey_class.return_value.add.call_args_list,
@@ -1499,8 +1499,8 @@ class AppFormulaActionTests(unittest.TestCase):
                 call(KEY_X, CMD | CONTROL, app._copy_as_xml_from_hotkey),
                 call(KEY_T, CMD | CONTROL, app._toggle_from_hotkey),
                 call(
-                    KEY_E,
-                    CMD | CONTROL,
+                    KEY_COMMA,
+                    CONTROL,
                     app._copy_selected_excel_formulas_from_hotkey,
                 ),
             ],
@@ -1537,7 +1537,7 @@ class AppFormulaActionTests(unittest.TestCase):
         )
         for language in ("ko", "en"):
             self.assertIn(t("menu.copy_excel_formulas", language), t("help.message", language))
-            self.assertIn("⌘⌃E", t("help.message", language))
+            self.assertIn("⌃,", t("help.message", language))
             for code in error_codes:
                 key = f"formula.error.{code}"
                 self.assertNotEqual(t(key, language), key)

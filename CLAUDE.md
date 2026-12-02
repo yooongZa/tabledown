@@ -529,6 +529,8 @@ fallback 을 지킬 것(`register()`/`start()` 가 False 를 돌려줄 뿐 예�
 단축키가 백그라운드 통합문서의 마지막 선택을 복사하던 개인정보 문제다. 확인할 수 없으면(None) 예전처럼 실행한다.
 메뉴 항목에는 적용하지 않는다(명시적 선택이고, Windows는 트레이 클릭 때 foreground가 트레이 창이 됨). 권한은 필요 없다.
 
+macOS 개발판의 수식 XML 복사 단축키는 Control과 쉼표(`,`)다(2026-12-02). 메뉴 막대에 `⌃,`를 표시한다. macOS 0.6.5 배포판은 `⌃⌘E`를 쓴다.
+
 **키 배정(2026-06-24 확정, XML 키는 2026-06-29 ⌘⌃C→⌘⌃X 로 변경)**:
 | 동작 | macOS | Windows |
 |------|-------|---------|
@@ -560,8 +562,7 @@ fallback 을 지킬 것(`register()`/`start()` 가 False 를 돌려줄 뿐 예�
   어긋난다.
 - CFUNCTYPE 트램펄린(`_handler_func`)과 그 void* 캐스트는 **강한 참조로 살려둘 것** — GC 되면
   키 입력 시 해제된 메모리를 호출한다. 콜백은 메인 런루프 스레드에서 실행되므로 UI/클립보드 접근 안전.
-- 메뉴 항목의 `key=`+`_show_cmd_ctrl_shortcut`(⌘⌃ modifier mask)은 **순전히 표시용**(상태바 메뉴는
-  열려 있을 때만 key equivalent 처리). 실제 전역 트리거는 Carbon 핫키. 지우지 말 것(발견성).
+- 메뉴를 열면 각 동작의 단축키가 보인다. 메뉴 항목의 키와 보조 키는 Carbon에 등록한 전역 단축키와 일치시킨다.
 
 ### Windows — `windows/tabledown_windows/hotkey.py` (`GlobalHotkey`)
 - **NULL hwnd → 등록 스레드 큐로 WM_HOTKEY**: `RegisterHotKey(NULL, …)` 는 WM_HOTKEY 를 **등록한
@@ -593,7 +594,7 @@ fallback 을 지킬 것(`register()`/`start()` 가 False 를 돌려줄 뿐 예�
 ### 회귀 방지 테스트
 - macOS(`scripts/run_test_matrix.py` `run_hotkey_tests`): `hotkey_dispatch_routes_by_id`(ID 로 분기),
   `hotkey_single_binding_fallback`(ID 읽기 실패+1개면 그래도 발화), `hotkey_unknown_id_does_not_misfire`
-  (2개+미상 ID 면 추측 금지), `hotkey_keycodes_are_ansi_x_and_t`.
+  (2개+미상 ID 면 추측 금지), `hotkey_keycodes_are_x_t_and_comma`.
 - Windows(`windows/tests/test_windows_port.py` `HotkeyTests`): `start_degrades_without_user32`,
   `register_calls_registerhotkey_with_combo`, `register_fails_when_combo_busy`,
   `handle_message_fires_on_matching_hotkey`/`ignores_other_messages`, `stop_before_start_is_safe`.

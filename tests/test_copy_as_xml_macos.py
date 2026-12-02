@@ -358,7 +358,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
                         patch("tablemark.app.log"),
                     ):
                         action(app, None)
-                    app._show_shortcut.assert_called_once_with("⌃⌘X" if kind == "table" else "⌃⌘E")
+                    app._show_shortcut.assert_called_once_with("⌃⌘X" if kind == "table" else "⌃,")
                     clipboard_reader.assert_not_called()
                     if started:
                         app._start_explicit_export.assert_called_once_with(kind)
@@ -372,16 +372,16 @@ class CopyAsXmlActionTests(unittest.TestCase):
 
     def test_received_keys_survive_export_completion_and_repeated_presses(self):
         app = self._app()
-        app._show_shortcut("⌃⌘E")
+        app._show_shortcut("⌃,")
         first = app._shortcut_timer
         app._set_explicit_export_busy("formulas")
-        self.assertEqual(app.title, "⌃⌘E")
+        self.assertEqual(app.title, "⌃,")
         app._set_explicit_export_busy(None)
-        self.assertEqual(app.title, "⌃⌘E")
-        app._show_shortcut("⌃⌘E")
+        self.assertEqual(app.title, "⌃,")
+        app._show_shortcut("⌃,")
         self.assertFalse(first.isValid())
         app._end_shortcut_feedback(first)
-        self.assertEqual(app.title, "⌃⌘E")
+        self.assertEqual(app.title, "⌃,")
         app._shortcut_timer.fire()
         self.assertIsNone(app.title)
 

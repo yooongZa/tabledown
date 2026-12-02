@@ -5,7 +5,7 @@ from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_int32, c_uint32, c_ul
 from .logger import log
 
 CMD, CONTROL, SHIFT, OPTION = 0x0100, 0x1000, 0x0200, 0x0800
-KEY_X, KEY_T, KEY_E = 7, 17, 14  # ANSI virtual keycodes
+KEY_X, KEY_T, KEY_COMMA = 7, 17, 43  # macOS virtual keycodes
 _EVENT_CLASS_KEYBOARD = int.from_bytes(b"keyb", "big")
 _EVENT_HOTKEY_PRESSED = 6
 _HOTKEY_SIGNATURE = int.from_bytes(b"TDWN", "big")

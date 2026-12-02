@@ -4,6 +4,7 @@ import threading
 import time
 
 import rumps
+from AppKit import NSCommandKeyMask, NSControlKeyMask
 from Foundation import NSTimer
 from PyObjCTools import AppHelper
 
@@ -23,7 +24,7 @@ from .converter.md_to_tsv import is_markdown_table, markdown_table_to_rows
 from .converter.table_xml import TableXmlTooLargeError, is_table_xml, table_xml_to_model
 from .excel_formula import ExcelFormulaError, excel_is_frontmost, read_stable_selected_excel_formulas
 from .excel_table import excel_table_selection_to_html, excel_table_selection_to_xml, read_stable_selected_excel_table
-from .hotkey import CMD, CONTROL, KEY_E, KEY_T, KEY_X, GlobalHotkeys
+from .hotkey import CMD, CONTROL, KEY_COMMA, KEY_T, KEY_X, GlobalHotkeys
 from .i18n import SUPPORTED_LANGUAGES, resolve_language, save_preferred_language, t
 from .logger import log
 from .settings import load_fill_blanks, load_welcome_shown, save_fill_blanks, save_welcome_shown
@@ -86,7 +87,7 @@ class TabledownApp(rumps.App):
         self.hotkeys = GlobalHotkeys()
         self.hotkeys.add(KEY_X, CMD | CONTROL, self._copy_as_xml_from_hotkey)
         self.hotkeys.add(KEY_T, CMD | CONTROL, self._toggle_from_hotkey)
-        self.hotkeys.add(KEY_E, CMD | CONTROL, self._copy_selected_excel_formulas_from_hotkey)
+        self.hotkeys.add(KEY_COMMA, CONTROL, self._copy_selected_excel_formulas_from_hotkey)
         self.hotkeys.register()
         self._stop_watcher = threading.Event()
         self._last_change_count = clipboard_change_count()
@@ -107,18 +108,23 @@ class TabledownApp(rumps.App):
     def _create_menu(self):
         self._menu_labels = []
 
-        def item(name, callback=None, key=None):
+        def item(name, callback=None, key=None, modifiers=NSCommandKeyMask | NSControlKeyMask):
             label = f"menu.{name}"
             entry = rumps.MenuItem(t(label, self.lang), callback=callback, key=key)
             self._menu_labels.append((entry, label))
             if key:
-                self._show_cmd_ctrl_shortcut(entry)
+                try:
+                    entry._menuitem.setKeyEquivalentModifierMask_(modifiers)
+                except Exception as exc:
+                    log(f"failed to set shortcut modifier mask: {exc}")
             return entry
 
         self.toggle_item = item("toggle", self.toggle, "t")
         self.toggle_item.state = self.enabled
         self.copy_xml_item = item("copy_xml", self.copy_as_xml, "x")
-        self.copy_excel_formulas_item = item("copy_excel_formulas", self.copy_selected_excel_formulas, "e")
+        self.copy_excel_formulas_item = item(
+            "copy_excel_formulas", self.copy_selected_excel_formulas, ",", modifiers=NSControlKeyMask,
+        )
         self.fill_blanks_item = item("fill_blanks", self.toggle_fill_blanks)
         self.fill_blanks_item.state = self.fill_blanks
         self.fill_blanks_item._menuitem.setToolTip_(t("menu.fill_blanks_tooltip", self.lang))
@@ -187,17 +193,6 @@ class TabledownApp(rumps.App):
         except Exception as exc:
             log(f"failed to clear stale visibility defaults: {exc}")
 
-    @staticmethod
-    def _show_cmd_ctrl_shortcut(item):
-        """Match the displayed key equivalent to the global Carbon shortcut."""
-        try:
-            from AppKit import NSCommandKeyMask, NSControlKeyMask
-            item._menuitem.setKeyEquivalentModifierMask_(
-                NSCommandKeyMask | NSControlKeyMask
-            )
-        except Exception as exc:  # noqa: BLE001
-            log(f"failed to set shortcut modifier mask: {exc}")
-
     # --- Localization ---
 
     def _apply_language(self):
@@ -258,7 +253,7 @@ class TabledownApp(rumps.App):
         self._start_hotkey_export(_EXPORT_TABLE)
 
     def _copy_selected_excel_formulas_from_hotkey(self, _sender):
-        self._show_shortcut("⌃⌘E")
+        self._show_shortcut("⌃,")
         self._start_hotkey_export(_EXPORT_FORMULAS)
 
     def _toggle_from_hotkey(self, sender):
