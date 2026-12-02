@@ -43,6 +43,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
             _clipboard_operation_lock=threading.Lock(),
             _explicit_export_lock=threading.Lock(),
             _explicit_export_active=None,
+            _shortcut_timer=None,
             _stop_watcher=threading.Event(),
             _clipboard_table_model=TabledownApp._clipboard_table_model,
             _flash_icon_success=Mock(),
@@ -60,6 +61,8 @@ class CopyAsXmlActionTests(unittest.TestCase):
             "_finish_explicit_export",
             "_alert_explicit_export_error",
             "_set_explicit_export_busy",
+            "_show_shortcut",
+            "_end_shortcut_feedback",
             "_update_explicit_export_menu",
             "_augment_clipboard",
         ):
@@ -344,6 +347,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
             ):
                 with self.subTest(frontmost=frontmost, kind=kind):
                     app = SimpleNamespace(
+                        _show_shortcut=Mock(),
                         _start_explicit_export=Mock(),
                         _alert_explicit_export_error=Mock(),
                     )
@@ -354,6 +358,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
                         patch("tablemark.app.log"),
                     ):
                         action(app, None)
+                    app._show_shortcut.assert_called_once_with("⌃⌘X" if kind == "table" else "⌃⌘E")
                     clipboard_reader.assert_not_called()
                     if started:
                         app._start_explicit_export.assert_called_once_with(kind)
@@ -364,6 +369,40 @@ class CopyAsXmlActionTests(unittest.TestCase):
                         app._alert_explicit_export_error.assert_called_once_with(
                             kind, "excel_not_frontmost"
                         )
+
+    def test_received_keys_survive_export_completion_and_repeated_presses(self):
+        app = self._app()
+        app._show_shortcut("⌃⌘E")
+        first = app._shortcut_timer
+        app._set_explicit_export_busy("formulas")
+        self.assertEqual(app.title, "⌃⌘E")
+        app._set_explicit_export_busy(None)
+        self.assertEqual(app.title, "⌃⌘E")
+        app._show_shortcut("⌃⌘E")
+        self.assertFalse(first.isValid())
+        app._end_shortcut_feedback(first)
+        self.assertEqual(app.title, "⌃⌘E")
+        app._shortcut_timer.fire()
+        self.assertIsNone(app.title)
+
+    def test_toggle_feedback_returns_to_busy_indicator_during_export(self):
+        app = self._app()
+        app._set_explicit_export_busy("formulas")
+        app.toggle = Mock()
+        TabledownApp._toggle_from_hotkey(app, None)
+        self.assertEqual(app.title, "⌃⌘T")
+        app.toggle.assert_called_once_with(None)
+        app._shortcut_timer.fire()
+        self.assertEqual(app.title, "…")
+
+    def test_feedback_failure_still_dispatches_shortcut(self):
+        app = self._app()
+        app._start_hotkey_export = Mock()
+        with patch("tablemark.app.NSTimer") as timers, patch("tablemark.app.log"):
+            timers.scheduledTimerWithTimeInterval_repeats_block_.side_effect = RuntimeError
+            TabledownApp._copy_selected_excel_formulas_from_hotkey(app, None)
+        app._start_hotkey_export.assert_called_once_with("formulas")
+        self.assertIsNone(app._shortcut_timer)
 
     def test_resume_skips_copies_made_while_paused(self):
         app = SimpleNamespace(

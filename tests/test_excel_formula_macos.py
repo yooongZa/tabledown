@@ -1417,6 +1417,7 @@ class AppFormulaActionTests(unittest.TestCase):
             _clipboard_operation_lock=threading.Lock(),
             _explicit_export_lock=threading.Lock(),
             _explicit_export_active=None,
+            _shortcut_timer=None,
             _stop_watcher=threading.Event(),
             copy_xml_item=SimpleNamespace(title="", _menuitem=Mock()),
             copy_excel_formulas_item=SimpleNamespace(title="", _menuitem=Mock()),
@@ -1496,7 +1497,7 @@ class AppFormulaActionTests(unittest.TestCase):
             [
                 # Shortcuts go through the Excel-in-front check (menu items don't).
                 call(KEY_X, CMD | CONTROL, app._copy_as_xml_from_hotkey),
-                call(KEY_T, CMD | CONTROL, app.toggle),
+                call(KEY_T, CMD | CONTROL, app._toggle_from_hotkey),
                 call(
                     KEY_E,
                     CMD | CONTROL,

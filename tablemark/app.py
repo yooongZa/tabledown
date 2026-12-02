@@ -4,6 +4,7 @@ import threading
 import time
 
 import rumps
+from Foundation import NSTimer
 from PyObjCTools import AppHelper
 
 from . import __version__, diagnostics, login_item
@@ -75,6 +76,7 @@ class TabledownApp(rumps.App):
         self.lang = resolve_language()
         log(f"language resolved to {self.lang}")
         self._flash_timer = None
+        self._shortcut_timer = None
         self._clipboard_operation_lock = threading.Lock()
         self._explicit_export_lock = threading.Lock()
         self._explicit_export_active = None
@@ -83,7 +85,7 @@ class TabledownApp(rumps.App):
         # Carbon callbacks must stay alive until we unregister them.
         self.hotkeys = GlobalHotkeys()
         self.hotkeys.add(KEY_X, CMD | CONTROL, self._copy_as_xml_from_hotkey)
-        self.hotkeys.add(KEY_T, CMD | CONTROL, self.toggle)
+        self.hotkeys.add(KEY_T, CMD | CONTROL, self._toggle_from_hotkey)
         self.hotkeys.add(KEY_E, CMD | CONTROL, self._copy_selected_excel_formulas_from_hotkey)
         self.hotkeys.register()
         self._stop_watcher = threading.Event()
@@ -252,10 +254,34 @@ class TabledownApp(rumps.App):
         self._start_explicit_export(_EXPORT_FORMULAS)
 
     def _copy_as_xml_from_hotkey(self, _sender):
+        self._show_shortcut("⌃⌘X")
         self._start_hotkey_export(_EXPORT_TABLE)
 
     def _copy_selected_excel_formulas_from_hotkey(self, _sender):
+        self._show_shortcut("⌃⌘E")
         self._start_hotkey_export(_EXPORT_FORMULAS)
+
+    def _toggle_from_hotkey(self, sender):
+        self._show_shortcut("⌃⌘T")
+        self.toggle(sender)
+
+    def _show_shortcut(self, keys: str) -> None:
+        """Keep the received keys visible even if the action finishes immediately."""
+        if self._shortcut_timer is not None:
+            self._shortcut_timer.invalidate()
+        try:
+            self._shortcut_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+                1.0, False, self._end_shortcut_feedback,
+            )
+            self.title = keys
+        except Exception as exc:  # The key still runs its action if the UI is unavailable.
+            self._shortcut_timer = None
+            log(f"shortcut feedback failed: {type(exc).__name__}")
+
+    def _end_shortcut_feedback(self, timer):
+        if timer is self._shortcut_timer:
+            self._shortcut_timer = None
+            self.title = "…" if self._explicit_export_active is not None else None
 
     def _start_hotkey_export(self, export_kind: str) -> None:
         """Hotkeys require foreground Excel. Menu commands work from any app."""
@@ -427,11 +453,10 @@ class TabledownApp(rumps.App):
     def _set_explicit_export_busy(self, export_kind: str | None) -> None:
         """Expose progress in both the closed status item and its open menu."""
         self._explicit_export_active = export_kind
-        # The menu closes before the main-thread Excel read begins, so a changed
-        # menu item alone is not visible during a long selection. Keep a small
-        # status-bar ellipsis beside the icon until success/failure restores it.
+        # While the received keys are visible, their timer owns the status title.
         try:
-            self.title = "…" if export_kind is not None else None
+            if self._shortcut_timer is None:
+                self.title = "…" if export_kind is not None else None
         except Exception as exc:  # noqa: BLE001 - progress text is best effort
             log(f"explicit XML status title update failed: {type(exc).__name__}")
         self._update_explicit_export_menu()
@@ -467,17 +492,16 @@ class TabledownApp(rumps.App):
         if path is None:
             return
         if self._flash_timer is not None:
-            self._flash_timer.stop()
-            self._flash_timer = None
+            self._flash_timer.invalidate()
         self.icon = path
-        # rumps.Timer runs on the main run loop — safe to touch the icon.
-        self._flash_timer = rumps.Timer(self._end_icon_flash, duration)
-        self._flash_timer.start()
+        self._flash_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+            duration, False, self._end_icon_flash,
+        )
 
     def _end_icon_flash(self, timer):
-        timer.stop()
-        self._flash_timer = None
-        self.icon = self._current_icon_path()
+        if timer is self._flash_timer:
+            self._flash_timer = None
+            self.icon = self._current_icon_path()
 
     @staticmethod
     def _clipboard_table_model(content, fill_blanks=False):
