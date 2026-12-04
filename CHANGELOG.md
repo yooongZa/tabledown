@@ -7,9 +7,14 @@
 
 ## [Unreleased]
 
-### macOS 0.6.6 배포 준비 (2026-12-04)
+## [0.6.6] (macOS) - 2026-12-04
 
-- GitHub의 작업 지침 변경과 로컬의 수식 복사 단축키 변경을 `main`에 합쳤다. App Store Connect에서 직전 빌드 `0.6.11`을 확인하고 0.6.6 시험판의 빌드 번호를 `0.6.12`로 정했다.
+- Excel 수식 복사 단축키를 `Control + 쉼표(,)`로 바꿨다. DiskOUT과 함께 실행해도 선택한 범위의 수식·계산값·참조값을 XML로 복사할 수 있다.
+- [GitHub 릴리스 v0.6.6](https://github.com/yooongZa/tabledown/releases/tag/v0.6.6)을 최신 macOS 배포판으로 공개했다. 태그는 빌드 소스 `53e300c`를 가리킨다. 공개 DMG·ZIP·체크섬 파일과 README의 최신 DMG 링크에서 파일을 다시 내려받아 SHA-256이 배포 전 값과 일치하는지 확인했다.
+- Mac App Store에 빌드 `0.6.12`와 한국어·영어 업데이트 안내를 제출했다. 12월 4일 17시 31분(한국 시각) 기준 심사 대기(`WAITING_FOR_REVIEW`)이며, Apple이 승인하면 자동 공개된다.
+
+### 빌드와 실기기 검증
+
 - 소스 `53e300c`로 macOS용 DMG·ZIP과 App Store용 PKG를 만들었다. 단위 테스트 340개와 추가 검사 86개가 통과했다. Apple이 앱과 DMG를 공증했고, DMG·ZIP에서 꺼낸 앱은 서명·Gatekeeper 검사를 통과했다. PKG도 Apple의 업로드 전 유효성 검사를 통과했다. 세 패키지에 들어 있는 앱 소스 21개가 모두 일치했다.
 - iMac(macOS 27.2.1)에서 배포용 ZIP의 SHA-256과 앱 서명·공증을 확인한 뒤 0.6.6을 실행했다. DiskOUT 0.6.10을 켜고 Excel 16.115.2에서 `A1:B3`을 선택한 뒤 실제 키보드로 `Control + 쉼표(,)`를 눌렀다. Tabledown이 복사한 XML에서 `B2`의 수식 `=D1+5`, 계산값 `12`, 참조 셀 `D1`의 값 `7`이 Excel과 일치했다. 검증 결과는 `outputs/releases/20261204-macos-0.6.6/imac-keyboard-xml.json`에 기록했다.
 
