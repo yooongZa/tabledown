@@ -50,6 +50,18 @@ Tabledown 은 macOS 메뉴바 앱으로, 클립보드를 감시하며 **Excel/Sh
   ```
 - converter만 빠르게(클립보드 안 건드림)는 이 파일 **불변식 섹션 끝의 원라이너**(51/51) 참조.
 
+- **과거 버그의 속성 테스트**는 수정 커밋을 각 테스트 설명에 적는다. 저장소 루트에서 아래 명령으로 실행한다. Hypothesis가 실패하면 같은 오류를 일으키는 작은 입력을 출력한다.
+  ```bash
+  .venv/bin/python -m pip install -r requirements-test.txt
+  .venv/bin/python -m unittest discover -s tests -p 'test_*_properties.py' -v
+  (cd windows/tests && ../../.venv/bin/python -m unittest test_windows_properties -v)
+  ```
+  Windows에서는 기존 테스트 가상환경에 같은 의존성을 설치한다. 두 Windows 패키지 워크플로에서도 속성 테스트를 실행한다.
+  공개 다운로드 링크 검사까지 포함하려면 저장소 루트에서 다음 명령을 실행한다.
+  ```bash
+  TABLEDOWN_TEST_PUBLIC_RELEASE=1 .venv/bin/python -m unittest discover -s tests -p 'test_*_properties.py' -v
+  ```
+
 - **2026-09-09 추가 회귀 테스트**: `tests/test_formula_ai_export.py`(간결 출력·핵심 정보 보존),
   `tests/test_ai_formula_action_macos.py`(실패·취소·재시도),
   `tests/test_markdown_html_encoding_macos.py`(Apple 메모 한글 인코딩).
@@ -139,10 +151,12 @@ Markdown 에디터도 HTML을 우선할 수 있다. Obsidian 1.13.7에서는 `te
 - **도착지 호환성**: 형식 선택은 앱·버전에 따라 달라진다. Obsidian의 HTML 재변환 문제는
   불변식 3-M의 `text/markdown` 보강으로 처리한다. 이 형식을 지원하지 않는 앱의 동작은
   원본 HTML과 일반 텍스트를 함께 둔 상태에서 실제 붙여넣기로 확인한다.
-- **자동 변환 최소 크기 (2026-11-03)**: 순수 표 분기는 변환 결과가 **2행 이상·2열 이상**일 때만
-  쓴다(`is_auto_table_markdown`, 빈 마지막 열 정리 후 기준). Excel 한 칸(주문번호·금액)·한 행·한 열
-  (이메일 목록)은 값으로 붙여야 하므로 클립보드를 건드리지 않는다. 한 칸 Markdown 표가 검색창·터미널·
-  메신저에 `| 1,234 |`로 들어가던 문제다. 문서 분기와 Markdown 텍스트 분기에는 적용하지 않는다.
+- **자동 변환 최소 크기**: 본문 없이 복사한 HTML의 최상위 표가 하나일 때만 변환 결과에
+  **2행 이상·2열 이상** 조건을 적용한다(`is_auto_table_markdown`). Excel 한 칸·한 행·한 열은
+  검색창·터미널·메신저 등에 값으로 붙여넣을 수 있도록 원본 클립보드를 유지한다.
+  최상위 표가 여러 개면 한 칸짜리도 포함해 원래 순서대로 변환하고 표 사이에 빈 줄을 넣는다.
+  변환할 수 없는 표가 하나라도 있으면 원본 클립보드를 유지한다(`bare_tables_to_markdown`).
+  문서 분기와 Markdown 텍스트 분기에는 이 최소 크기 조건을 적용하지 않는다.
 
 - **Markdown에서 생성하는 HTML의 UTF-8 선언 유지 (2026-09-09)**: `markdown_table_to_html`의
   `<meta charset="utf-8">`는 Apple 메모가 한글 인코딩을 잘못 추측하지 않도록 한다. Markdown 원문과
