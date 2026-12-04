@@ -33,7 +33,7 @@ In the Excel desktop app, select **one rectangular range including headings and 
 | Export | Included information | Mac | Windows |
 | --- | --- | --- | --- |
 | General XML | Displayed values, blanks, merge structure, and source | `⌘⌃X` | `Ctrl+Alt+X` |
-| Formula XML | Current values, formulas, direct reference values, and calculation state | `⌃,` (development) · `⌘⌃E` (0.6.5) | `Ctrl+Alt+E` |
+| Formula XML | Current values, formulas, direct reference values, and calculation state | `⌃,` (0.6.6) · `⌘⌃E` (0.6.5) | `Ctrl+Alt+E` |
 
 On Mac, **Copy as XML with Formulas** puts repeated references in a shared list. Windows offers separate **Copy cell values, formulas, and references as XML** and **Copy compact XML for AI** commands.
 
