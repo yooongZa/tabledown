@@ -2,9 +2,9 @@
 
 <img src="assets/generated/tablemark_app_1024.png" width="80" alt="Tabledown icon">
 
-**Convert Excel and Google Sheets tables ↔ Markdown with copy and paste.**
+**Copy a table from Excel or Google Sheets and paste it into an AI chat.** Tabledown preserves rows and columns in Markdown. You can also paste a Markdown table from your chat back into a spreadsheet.
 
-Tabledown runs in the macOS menu bar or Windows system tray. You can also copy Excel table structure or formulas as XML to share with AI.
+In desktop Excel, copy formulas, results and directly referenced cell values from other sheets in the same workbook together as XML. Tabledown runs in the macOS menu bar or Windows system tray.
 
 [한국어](README.md) · English
 
@@ -29,6 +29,8 @@ Use `Cmd+C` / `Cmd+V` on Mac or `Ctrl+C` / `Ctrl+V` on Windows. There is no sepa
 ## Share Excel tables with AI
 
 In the Excel desktop app, select **one rectangular range including headings and item names**, then choose an XML copy command. You do not need to copy first. Paste the complete XML into your preferred AI yourself.
+
+For example, if a formula on the Summary sheet directly references `Sales!B2`, the formula XML includes the value of that cell. Review the referenced values before pasting them into a chat.
 
 | Export | Included information | Mac | Windows |
 | --- | --- | --- | --- |
