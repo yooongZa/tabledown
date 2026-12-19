@@ -2,9 +2,9 @@
 
 <img src="assets/generated/tablemark_app_1024.png" width="80" alt="Tabledown 아이콘">
 
-**Excel·Google Sheets ↔ Markdown(마크다운) 표를 복사·붙여넣기로 변환합니다.**
+**Excel이나 Google Sheets에서 표를 복사해 AI 대화창에 붙여넣으세요.** Tabledown이 행과 열을 유지한 마크다운 표로 변환합니다. AI가 만든 마크다운 표도 다시 스프레드시트에 붙여넣을 수 있습니다.
 
-macOS 메뉴바와 Windows 트레이에서 실행됩니다. Excel의 표 구조나 수식은 XML로 복사해 AI에 전달할 수 있습니다.
+데스크톱 Excel에서는 수식과 계산 결과, 같은 파일의 다른 시트에서 직접 참조한 셀 값까지 XML로 한 번에 복사할 수 있습니다. Tabledown은 macOS 메뉴바와 Windows 트레이에서 실행됩니다.
 
 한국어 · [English](README.en.md)
 
@@ -29,6 +29,8 @@ Mac은 `Cmd+C` / `Cmd+V`, Windows는 `Ctrl+C` / `Ctrl+V`를 사용합니다. 별
 ## Excel 표를 AI에 전달하기
 
 Excel 데스크톱 앱에서 **제목 행과 항목명을 포함한 사각형 영역**을 선택한 뒤 XML 복사 메뉴를 누르세요. 먼저 복사할 필요가 없습니다. 생성된 XML 전체를 원하는 AI에 직접 붙여넣습니다.
+
+예를 들어 정산 시트의 수식이 매출 시트의 `B2`를 직접 참조하면, 수식 XML에 매출 시트의 `B2` 값도 담깁니다. AI에 붙여넣기 전에 참조값을 확인하세요.
 
 | 복사할 정보 | 포함되는 내용 | Mac | Windows |
 | --- | --- | --- | --- |
