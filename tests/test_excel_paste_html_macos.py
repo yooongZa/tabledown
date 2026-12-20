@@ -18,6 +18,7 @@ if sys.platform == "darwin":
     from bs4 import BeautifulSoup
 
     from tablemark.app import MAX_MARKDOWN_EXPORT_BYTES, _EXPORT_MARKDOWN, _EXPORT_TABLE
+    from tablemark.web_clipboard import MAC_WEB_CUSTOM_TYPE, with_markdown
     from tablemark.clipboard import (
         EXPLICIT_EXPORT_MARKER_TYPES, HTML_TYPES, STRING_TYPES, write_table_clipboard,
     )
@@ -142,7 +143,7 @@ class ExcelPasteHtmlTests(unittest.TestCase):
     def test_explicit_markdown_uses_structural_and_paste_html_separately(self):
         selected = _selection([["항목", "값"], ["  A   B  ", "첫째\n둘째"]])
         with patch(
-            "tablemark.app.excel_table_selection_to_html",
+            "tablemark.excel_table.excel_table_selection_to_html",
             wraps=excel_table_selection_to_html,
         ) as bridge:
             markdown, html = self._capture(selected)
@@ -151,7 +152,8 @@ class ExcelPasteHtmlTests(unittest.TestCase):
         self.assertEqual(bridge.call_args_list[0].kwargs, {})
         self.assertEqual(bridge.call_args_list[1].args, (selected,))
         paste_options = bridge.call_args_list[1].kwargs
-        self.assertEqual(set(paste_options), {"for_excel_paste", "max_output_bytes"})
+        self.assertEqual(set(paste_options), {"for_excel_paste", "fragment_markers", "max_output_bytes"})
+        self.assertIs(paste_options["fragment_markers"], True)
         self.assertIs(paste_options["for_excel_paste"], True)
         table_start = html.index("<table>")
         table_end = html.index("</table>") + len("</table>")
@@ -266,8 +268,9 @@ class ExcelPasteHtmlTests(unittest.TestCase):
                 )
             self.assertEqual(
                 {str(kind) for kind in pasteboard.types()},
-                STRING_TYPES | HTML_TYPES | set(EXPLICIT_EXPORT_MARKER_TYPES),
+                STRING_TYPES | HTML_TYPES | set(EXPLICIT_EXPORT_MARKER_TYPES) | {MAC_WEB_CUSTOM_TYPE},
             )
+            self.assertEqual(bytes(pasteboard.dataForType_(MAC_WEB_CUSTOM_TYPE)), with_markdown(markdown))
             for kind in STRING_TYPES:
                 self.assertEqual(str(pasteboard.stringForType_(kind)), markdown)
             for kind in sorted(HTML_TYPES):

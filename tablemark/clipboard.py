@@ -49,6 +49,15 @@ def has_generated_marker(pb=None) -> bool:
 
 def read_clipboard() -> dict:
     pb = NSPasteboard.generalPasteboard()
+    # Even a byte-identical rewrite ends Excel's native copy/cut operation.
+    # Identify the producer before asking Office to render delayed formats.
+    types = set(map(str, pb.types() or ()))
+    if any(kind.casefold().startswith("com.microsoft.excel.biff") for kind in types):
+        return {"native_excel": True}
+    if "com.microsoft.appbundleid" in types:
+        source = pb.stringForType_("com.microsoft.appbundleid")
+        if str(source or "").strip("\0").casefold() == "com.microsoft.excel":
+            return {"native_excel": True}
     result = {"generated": True} if has_generated_marker(pb) else {}
     for key, kind in (("html", NSPasteboardTypeHTML), ("text", NSPasteboardTypeString)):
         if value := pb.stringForType_(kind):
@@ -99,22 +108,31 @@ def write_clipboard(
 
 
 def _write_export(text, html, mark_generated, expected):
-    """Replace with verified strings only. Never retry after clearing the pasteboard."""
+    """Verify only the new export. Never retry after clearing the pasteboard."""
     try:
         pb = NSPasteboard.generalPasteboard()
         _check_generation(pb, expected)
         values = _strings(text, html, EXPLICIT_EXPORT_MARKER_TYPES if mark_generated else {})
         formats = list(values)
+        custom = with_markdown(text) if html is not None and mark_generated else None
+        if custom is not None:
+            formats.append(MAC_WEB_CUSTOM_TYPE)
         _check_generation(pb, expected)
         pb.clearContents()
         pb.declareTypes_owner_(formats, None)
         for kind, value in values.items():
             if pb.setString_forType_(value, kind) is False:
                 raise ClipboardWriteError("clipboard_write_failed")
+        if custom is not None:
+            payload = NSData.dataWithBytes_length_(custom, len(custom))
+            if pb.setData_forType_(payload, MAC_WEB_CUSTOM_TYPE) is False:
+                raise ClipboardWriteError("clipboard_write_failed")
         for kind, value in values.items():
             actual = pb.stringForType_(kind)
             if actual is None or str(actual) != value:
                 raise ClipboardWriteError("clipboard_write_failed")
+        if custom is not None and bytes(pb.dataForType_(MAC_WEB_CUSTOM_TYPE)) != custom:
+            raise ClipboardWriteError("clipboard_write_failed")
     except ClipboardChangedError:
         raise
     except Exception:

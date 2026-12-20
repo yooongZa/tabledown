@@ -18,9 +18,9 @@ Productivity (생산성)
 
 ## Short description (≤ ~100 chars)
 
-**EN:** Convert Excel & Google Sheets tables to Markdown — and back — with just Ctrl+C / Ctrl+V.
+**EN** Copy Excel selections as Markdown or XML. Convert Google Sheets tables automatically.
 
-**KO:** Excel·구글 시트 표를 Ctrl+C / Ctrl+V 만으로 마크다운으로, 다시 표로 변환합니다.
+**KO** Excel에서 선택한 표를 마크다운이나 XML로 복사하고 구글 시트 표를 자동으로 변환하세요.
 
 ---
 
@@ -28,40 +28,26 @@ Productivity (생산성)
 
 **EN**
 ```
-Tabledown lives in your system tray and quietly converts tables on your clipboard.
+Tabledown runs in the Windows system tray. Choose what you want to share from Excel or copy tables from Google Sheets and the web.
 
-• Copy a table from Excel or Google Sheets, paste into a Markdown editor (Obsidian,
-  GitHub, Notion, a chat box) — it arrives as a clean Markdown table.
-• Copy a Markdown table, paste into Excel — it lands in separate cells.
-• Select a formula range in Excel and choose “Copy cell values, formulas, and references as XML” —
-  every typed raw value, blank, cell address, calculation state, A1/R1C1 formula,
-  and direct same-workbook A1 reference value is copied together.
-• One copy serves every destination: spreadsheets and Word still paste a real
-  table, Markdown editors get Markdown. Nothing to click — it just works on Ctrl+C.
+• To keep formulas when moving cells in Excel, copy and cut as usual.
+• To paste displayed values into notes or a chat, select a range in Excel and choose Copy Markdown from the tray. You can use this command even when automatic conversion is paused.
+• To share calculations, select a range with formulas and choose Copy cell values, formulas, and references as XML or Copy compact XML for AI. The XML can include directly referenced values outside the selection and on other sheets in the same workbook. Review the contents before sharing.
+• Copy a Google Sheets or web table to convert it automatically. Copy Markdown source to paste a table back into a spreadsheet.
 
-Toggle conversion on/off from the tray icon (a red slash means it's off), switch
-between English and Korean, and that's it.
-
-100% local. No account, no network, no telemetry, no ads. Your clipboard never
-leaves your PC.
+Switch between English and Korean from the tray. Conversion runs on your PC. No account, ads or telemetry.
 ```
 
 **KO**
 ```
-Tabledown은 시스템 트레이에 상주하며 클립보드의 표를 조용히 변환합니다.
+Tabledown은 Windows 트레이에서 실행됩니다. Excel 표를 옮길 때는 수식을 그대로 유지하고, 노트나 AI에 보낼 때는 필요한 정보를 골라 복사할 수 있습니다.
 
-• Excel·구글 시트에서 표를 복사해 마크다운 에디터(Obsidian, GitHub, Notion, 채팅창)에
-  붙여넣으면 깔끔한 마크다운 표로 들어갑니다.
-• 마크다운 표를 복사해 Excel에 붙여넣으면 셀 단위로 분리되어 들어갑니다.
-• Excel 수식 영역을 선택하고 ‘셀 값·수식·참조를 XML로 복사’를 누르면
-  모든 셀의 값 타입·원시값·빈칸·주소·계산 상태·A1/R1C1 수식과
-  같은 통합문서의 직접 A1 참조값이 함께 복사됩니다.
-• 한 번 복사로 모든 곳에 대응: 스프레드시트·Word는 진짜 표로, 마크다운 에디터는
-  마크다운으로 붙습니다. 누를 것 없이 Ctrl+C 만으로 동작합니다.
+• Excel에서 셀을 옮길 때는 평소처럼 복사하거나 잘라내세요.
+• 노트나 대화창에 표를 보낼 때는 Excel에서 범위를 선택하고 트레이에서 ‘마크다운 복사’를 누르세요. 자동 변환을 꺼도 쓸 수 있습니다.
+• 계산 근거가 필요하면 수식이 있는 범위를 선택하고 ‘셀 값·수식·참조를 XML로 복사’ 또는 ‘AI용 간결 복사’를 누르세요. 선택 밖이나 같은 파일의 다른 시트에서 직접 참조한 값도 포함될 수 있으므로 공유 전에 내용을 확인하세요.
+• 구글 시트와 웹 표는 복사하면 자동으로 변환됩니다. 마크다운 표 원문을 복사해서 스프레드시트로 다시 옮길 수도 있습니다.
 
-트레이 아이콘에서 변환 켜기/끄기(빨간 사선 = 꺼짐), 한국어/영어 전환만 하면 끝입니다.
-
-100% 로컬. 계정·네트워크·텔레메트리·광고 없음. 클립보드는 PC를 벗어나지 않습니다.
+한국어와 영어를 지원합니다. 변환은 PC에서 처리하며 로그인, 광고, 사용 추적이 없습니다.
 ```
 
 ---
@@ -72,18 +58,18 @@ Tabledown은 시스템 트레이에 상주하며 클립보드의 표를 조용�
 
 ---
 
-## What's new (first release)
-**EN:** First Windows release. Excel/Sheets ↔ Markdown table conversion from the
-system tray, English/Korean UI, on/off toggle.
-**KO:** 첫 Windows 릴리스. 시스템 트레이에서 Excel/시트 ↔ 마크다운 표 변환, 한/영 UI,
-켜기/끄기 토글.
+## What's new (0.3.7)
+
+**EN** Excel copy and cut now keep formulas intact. To paste displayed values into a note or chat, select the range in Excel and choose Copy Markdown in the tray. Google Sheets and web tables still convert automatically.
+
+**KO** Excel에서 복사하거나 잘라낼 때 수식이 유지되도록 개선했습니다. 노트나 대화창에 표를 보낼 때는 Excel에서 범위를 선택한 뒤 트레이에서 ‘마크다운 복사’를 누르세요. 구글 시트와 웹 표는 계속 자동으로 변환됩니다.
 
 ---
 
 ## Notes for certification (심사 노트 — Submission > Properties / Notes)
 
-> Tabledown is a clipboard utility that watches the system clipboard and rewrites
-> copied spreadsheet tables into Markdown (and Markdown tables back into a
+> Tabledown is a clipboard utility that watches the system clipboard and converts
+> Google Sheets and web tables into Markdown (and Markdown tables back into a
 > spreadsheet-compatible format). Reading and writing the global clipboard from a
 > background tray process requires full trust (Win32 clipboard APIs); the UWP
 > clipboard API only permits access while the app window has focus, which is
@@ -91,8 +77,8 @@ system tray, English/Korean UI, on/off toggle.
 > network calls, no telemetry.
 >
 > How to test: launch the app (a table icon appears in the notification area).
-> Copy a cell range in Excel, then paste into Notepad — the paste is a Markdown
-> table. Copy a Markdown table (e.g. `| a | b |` / `| --- | --- |` / `| 1 | 2 |`)
+> Select a range in desktop Excel, choose Copy Markdown from the tray, then paste into
+> Notepad. Check that regular Excel copy and cut preserve formulas. Copy a Markdown table (e.g. `| a | b |` / `| --- | --- |` / `| 1 | 2 |`)
 > and paste into Excel — it splits into cells. To test formula export, select a
 > single range containing formulas in Excel, right-click the tray icon, choose
 > “Copy cell values, formulas, and references as XML,” and paste the resulting XML into Notepad.

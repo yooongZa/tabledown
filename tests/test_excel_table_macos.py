@@ -18,6 +18,7 @@ from tablemark.excel_formula import (
     _AE_LIST_DESCRIPTOR_TYPE,
     _descriptor_to_python,
     AUTOMATION_DENIED,
+    AUTOMATION_TIMEOUT,
     NSAppleScriptExecutor,
     DISPLAY_OVERFLOW,
     EXCEL_NOT_RUNNING,
@@ -184,15 +185,25 @@ class ExcelTableReadFailureClassificationTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.assertEqual(self._script_result(**arguments), ["error", expected])
 
-    def test_automation_denial_remains_fatal_at_each_read_stage(self):
+    def test_automation_denial_and_timeout_remain_fatal_at_each_read_stage(self):
         for stage in ("capture_error", "read_error", "verification_error"):
-            with self.subTest(stage=stage):
-                with self.assertRaisesRegex(ExcelFormulaError, AUTOMATION_DENIED):
-                    self._script_result(**{stage: -1743})
-                executor = FakeExecutor(error=ExcelFormulaError(AUTOMATION_DENIED))
-                with self.assertRaisesRegex(ExcelFormulaError, AUTOMATION_DENIED):
-                    read_stable_selected_excel_table(executor)
-                self.assertEqual(len(executor.sources), 1)
+            for number, code in ((-1743, AUTOMATION_DENIED), (-1712, AUTOMATION_TIMEOUT)):
+                with self.subTest(stage=stage, code=code):
+                    with self.assertRaisesRegex(ExcelFormulaError, code):
+                        self._script_result(**{stage: number})
+                    executor = FakeExecutor(error=ExcelFormulaError(code))
+                    with self.assertRaisesRegex(ExcelFormulaError, code):
+                        read_stable_selected_excel_table(executor)
+                    self.assertEqual(len(executor.sources), 1)
+
+    def test_initial_timeout_does_not_report_a_missing_selection(self):
+        start = EXCEL_TABLE_SCRIPT.index("        try\n            with timeout")
+        end = EXCEL_TABLE_SCRIPT.index("        try\n            set workbookName", start)
+        body = EXCEL_TABLE_SCRIPT[start:end]
+        # Do not contact Excel. Replace the entire probe including its Excel vocabulary.
+        guard = body[:body.index("with timeout")] + "error number -1712\n" + body[body.index("on error number"):]
+        with self.assertRaisesRegex(ExcelFormulaError, AUTOMATION_TIMEOUT):
+            NSAppleScriptExecutor().run(guard)
 
     def test_repeated_failed_reads_with_changed_identity_stop_after_three(self):
         payload = self._script_result(read_error=-2700, changed="address")

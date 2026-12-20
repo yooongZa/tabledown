@@ -43,6 +43,7 @@ TOO_MUCH_TEXT = "too_much_text"
 NO_FORMULAS = "no_formulas"
 SELECTION_CHANGED = "selection_changed"
 AUTOMATION_DENIED = "automation_denied"
+AUTOMATION_TIMEOUT = "automation_timeout"
 EXECUTION_FAILED = "execution_failed"
 INVALID_RESPONSE = "invalid_response"
 PARTIAL_MERGE = "partial_merge"
@@ -53,7 +54,7 @@ CANCELLATION_ERROR_CODES = frozenset({CANCELLED, CLIPBOARD_CHANGED})
 
 KNOWN_ERROR_CODES = frozenset({
     EXCEL_NOT_RUNNING, NO_SELECTION, MULTIPLE_AREAS, TOO_MANY_CELLS, TOO_FRAGMENTED,
-    TOO_MUCH_TEXT, NO_FORMULAS, SELECTION_CHANGED, AUTOMATION_DENIED, EXECUTION_FAILED,
+    TOO_MUCH_TEXT, NO_FORMULAS, SELECTION_CHANGED, AUTOMATION_DENIED, AUTOMATION_TIMEOUT, EXECUTION_FAILED,
     INVALID_RESPONSE, PARTIAL_MERGE, DISPLAY_OVERFLOW, *CANCELLATION_ERROR_CODES,
 })
 
@@ -93,7 +94,7 @@ class ExcelFormulaExecutor(Protocol):
 
 _TELL = f'tell application id "{EXCEL_BUNDLE_ID}"'
 _A1 = "row absolute true column absolute true reference style A1"
-_DENIED = "if errorNumber is -1743 then error number errorNumber"
+_AUTOMATION_ERROR = "if errorNumber is -1743 or errorNumber is -1712 then error number errorNumber"
 
 
 def _script(handlers, body, preamble=""):
@@ -108,7 +109,7 @@ def _failure(code):
 
 def _guard(commands, on_error):
     return ("try\n" + indent(commands, "    ") + "\non error number errorNumber\n"
-            + indent(_DENIED + "\n" + on_error, "    ") + "\nend try")
+            + indent(_AUTOMATION_ERROR + "\n" + on_error, "    ") + "\nend try")
 
 
 def _selection_header(*, table=False):
@@ -124,8 +125,12 @@ set selectedColumnCount to count of columns of selectedRange
 if selectedRowCount > {MAX_SELECTION_CELLS} or selectedColumnCount > {MAX_SELECTION_CELLS} then {_failure(TOO_MANY_CELLS)}
 set selectedCellCount to selectedRowCount * selectedColumnCount
 if selectedCellCount > {MAX_SELECTION_CELLS} then {_failure(TOO_MANY_CELLS)}"""
-    return (_guard(capture + "set selectedRange to selection\nset selectedAreas to get areas of selectedRange\n" + bounds,
-                   _failure(NO_SELECTION)) + "\n" + _guard(identity, _failure(EXECUTION_FAILED)))
+    # Only cap the initial handshake. Large selected ranges and formula batches
+    # retain their existing read limits. A timeout says nothing about selection.
+    probe = capture + "set selectedRange to selection\nset selectedAreas to get areas of selectedRange"
+    probe = "with timeout of 15 seconds\n" + indent(probe, "    ") + "\nend timeout"
+    return (_guard(probe + "\n" + bounds, _failure(NO_SELECTION))
+            + "\n" + _guard(identity, _failure(EXECUTION_FAILED)))
 
 
 _FLATTEN_ITEMS_HANDLER = '''on appendFlattenedItems(rawItem, itemsOut)
@@ -282,8 +287,11 @@ class NSAppleScriptExecutor:
         script = NSAppleScript.alloc().initWithSource_(source)
         descriptor, error_info = script.executeAndReturnError_(None)
         if error_info is not None:
-            if _error_number(error_info) == -1743:
+            number = _error_number(error_info)
+            if number == -1743:
                 raise ExcelFormulaError(AUTOMATION_DENIED)
+            if number == -1712:
+                raise ExcelFormulaError(AUTOMATION_TIMEOUT)
             raise ExcelFormulaError(EXECUTION_FAILED)
         if descriptor is None:
             raise ExcelFormulaError(INVALID_RESPONSE)
@@ -468,30 +476,61 @@ def _formula_read_batches(plan):
     return (*(((chunk,), ()) for chunk in plan.value_chunks), *(((), (chunk,)) for chunk in plan.chunks))
 
 
-def _tagged_value_handlers(*, reference):
-    external = " external true" if reference else ""
-    error_handler = "excelReferenceErrorText" if reference else "excelErrorText"
-    value_handler = "taggedReferenceValues" if reference else "taggedRangeValues"
-    return f'''on {error_handler}(targetRange, cellIndex)
-    try
-        {_TELL}
-            set targetCell to get cell cellIndex of targetRange
-            set targetAddress to get address targetCell {_A1}{external}
-            set errorCode to (evaluate name ("ERROR.TYPE(" & targetAddress & ")")) as integer
-        end tell
-        if errorCode >= 1 and errorCode <= 8 then return item errorCode of {{"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA"}}
-    end try
-    return "#ERROR"
-end {error_handler}
+# Excel for Mac can resolve "every cell of targetRange" and a detached
+# "get cell" relative to the *active* sheet, even when targetRange belongs to
+# another sheet. Keep the full object specifier through each ambiguous read.
+_REFERENCE_VALUE_READS = f'''on taggedReferenceValues(targetRange, expectedCellCount)
+    {_TELL} to set rawValue to get value2 of targetRange
+    set flatRawValues to my flatItems(rawValue)
+    if (count of flatRawValues) is not expectedCellCount then error number -2700
+    set flatFormulaFlags to {{}}
+    set ambiguousIndexes to {{}}
+    repeat with i from 1 to expectedCellCount
+        set v to contents of item i of flatRawValues
+        if v is missing value or ((class of v) is text and v is "") then set end of ambiguousIndexes to i
+    end repeat
+    -- COUNTA counts errors and formula results of "". When every occupied
+    -- cell is already visible in Value2, a large sparse range needs no per-cell events.
+    if (count of ambiguousIndexes) > 16 then
+        try
+            {_TELL}
+                set fullAddress to get address targetRange {_A1} external true
+                set occupiedCount to evaluate name ("COUNTA(" & fullAddress & ")")
+            end tell
+            if (class of occupiedCount) is integer or (class of occupiedCount) is real then
+                if occupiedCount + (count of ambiguousIndexes) is expectedCellCount then set ambiguousIndexes to {{}}
+            end if
+        on error number errorNumber
+            {_AUTOMATION_ERROR}
+        end try
+    end if
+    if ambiguousIndexes is not {{}} then
+        repeat expectedCellCount times
+            set end of flatFormulaFlags to false
+        end repeat
+        repeat with idx in ambiguousIndexes
+            set i to contents of idx
+            {_TELL}
+                if expectedCellCount is 1 then
+                    set rawFormulaFlag to get has formula of targetRange
+                else
+                    set rawFormulaFlag to get has formula of cell i of targetRange
+                    set item i of flatRawValues to get value2 of cell i of targetRange
+                end if
+            end tell
+            set item i of flatFormulaFlags to rawFormulaFlag
+        end repeat
+    end if'''
 
-on individualValues(targetRange, expectedCellCount)
+
+_SELECTED_VALUE_READS = f'''on individualValues(targetRange, expectedCellCount)
     {_TELL} to set rawValues to get value2 of every cell of targetRange
     set itemsOut to my flatItems(rawValues)
     if count of itemsOut is not expectedCellCount then error number -2700
     return itemsOut
 end individualValues
 
-on {value_handler}(targetRange, expectedCellCount)
+on taggedRangeValues(targetRange, expectedCellCount)
     {_TELL} to set rawValue to get value2 of targetRange
     set flatRawValues to my flatItems(rawValue)
     if count of flatRawValues is not expectedCellCount then set flatRawValues to my individualValues(targetRange, expectedCellCount)
@@ -518,7 +557,28 @@ on {value_handler}(targetRange, expectedCellCount)
             set flatRawValues to my individualValues(targetRange, expectedCellCount)
             exit repeat
         end if
-    end repeat
+    end repeat'''
+
+
+def _tagged_value_handlers(*, reference):
+    external = " external true" if reference else ""
+    error_handler = "excelReferenceErrorText" if reference else "excelErrorText"
+    value_handler = "taggedReferenceValues" if reference else "taggedRangeValues"
+    reads = _REFERENCE_VALUE_READS if reference else _SELECTED_VALUE_READS
+    return f'''on {error_handler}(targetRange, cellIndex)
+    try
+        {_TELL}
+            set targetAddress to get address of cell cellIndex of targetRange {_A1}{external}
+            set errorCode to (evaluate name ("ERROR.TYPE(" & targetAddress & ")")) as integer
+        end tell
+        if errorCode >= 1 and errorCode <= 8 then return item errorCode of {{"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA"}}
+    on error number errorNumber
+        {_AUTOMATION_ERROR}
+    end try
+    return "#ERROR"
+end {error_handler}
+
+{reads}
     set taggedValues to {{}}
     repeat with i from 1 to expectedCellCount
         set rawValue to contents of item i of flatRawValues
@@ -791,7 +851,7 @@ repeat with spec in referenceSpecs
             set end of referencePayloads to {{"ok"}} & identityFields & {{expectedRows as text, expectedColumns as text, taggedValues}}
         end if
     on error number errorNumber
-        {_DENIED}
+        {_AUTOMATION_ERROR}
         set end of referencePayloads to {{"unresolved"}} & identityFields
     end try
 end repeat
@@ -1012,7 +1072,10 @@ def _read_formulas(run):
         except _CancellationCheckError:
             raise
         except Exception as exc:
-            if isinstance(exc, ExcelFormulaError) and (exc.code == SELECTION_CHANGED or exc.code in CANCELLATION_ERROR_CODES):
+            if isinstance(exc, ExcelFormulaError) and (
+                exc.code in (SELECTION_CHANGED, AUTOMATION_DENIED, AUTOMATION_TIMEOUT)
+                or exc.code in CANCELLATION_ERROR_CODES
+            ):
                 raise
             for request in requests:
                 _record_issue(issues, request.owner_addresses, "read_failed")

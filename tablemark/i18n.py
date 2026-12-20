@@ -7,7 +7,6 @@ from .translations import DEFAULT_LANGUAGE, EXCEL_FOREGROUND, FILL_HELP_EN, FILL
 LANGUAGE_KEY = "com.tabledown.app.language"
 
 TRANSLATIONS, t = catalog({
-    "menu.copy_markdown": ("마크다운 복사", "Copy Markdown"),
     "menu.copy_markdown_busy": ("마크다운 복사 중…", "Copying Markdown…"),
     "menu.copy_markdown_tooltip": ("Excel에서 표를 선택한 뒤 누르세요. 열 배치·표시값·줄바꿈을 살려 노트와 문서에 붙여넣습니다.",
                                    "Select a table in Excel, then click to copy its column layout, displayed values, and line breaks into notes and documents."),
@@ -42,6 +41,9 @@ TRANSLATIONS, t = catalog({
                                   "The cell content is too large. Select a smaller range."),
     "table.error.selection_changed": ("표를 읽는 동안 Excel 선택 영역이나 셀 값·병합 구조가 변경되었습니다. 범위를 다시 선택해 재시도하세요.",
                                       "The Excel selection, cell values, or merge structure changed while the table was being read. Select the range again and retry."),
+    ("table.error.automation_timeout", "formula.error.automation_timeout"): (
+        "Excel이 시간 안에 응답하지 않았습니다. Excel과 macOS에서 확인을 기다리는 창이 있는지 살펴보고 다시 복사하세요. 클립보드는 변경하지 않았습니다.",
+        "Excel did not respond in time. Check for pending dialogs in Excel or macOS, then copy again. Your clipboard was left unchanged."),
     ("table.error.automation_denied", "formula.error.automation_denied"): ("Excel Automation(자동화) 권한이 필요합니다. 시스템 설정 > 개인정보 보호 및 보안 > 자동화에서 Tabledown의 Microsoft Excel 접근을 허용하세요.",
                                                                            "Excel Automation permission is required. In System Settings > Privacy & Security > Automation, allow Tabledown to access Microsoft Excel."),
     "table.error.partial_merge": ("병합 셀 전체가 선택 범위에 포함되도록 표를 다시 선택하세요.",
@@ -90,27 +92,23 @@ TRANSLATIONS, t = catalog({
                       "Tabledown is running in your menu bar — look for the table icon near the top-right of your screen."),
     "help.message": (
         "Excel ↔ Markdown 표 변환기\n\n"
-        "자동 변환:\n"
-        "1. Excel/Google Sheets 또는 Markdown 표를 복사 (Cmd+C)\n"
-        "2. 원하는 앱에 붙여넣기 (Cmd+V)\n"
-        "Excel 표는 Markdown 표로, Markdown 표는 Excel 셀로 옮겨집니다.\n\n"
-        "메뉴로 복사:\n"
-        "Excel에서 제목과 항목명을 포함한 영역 하나를 선택한 뒤 메뉴를 누르세요. Cmd+C 없이 복사하고, 원하는 앱에 붙여넣습니다.\n\n"
+        "Excel에서 복사\n"
+        "일반 복사와 잘라내기는 Excel에서 그대로 사용하세요. 표를 내보낼 때는 범위 하나를 선택하고 Cmd+C 없이 메뉴에서 원하는 형식을 고르세요.\n\n"
+        "• 마크다운 복사: 셀에 표시된 값과 줄바꿈을 표로 복사합니다. 노트에 Cmd+V로 붙여넣으세요.\n"
         "• XML 변환 복사 (⌘⌃X): AI가 표를 읽기 좋게 표시값·빈칸·그룹 구조·실제 병합 범위·출처를 담습니다. 수식 자체는 포함하지 않습니다.\n"
         "• 수식 포함 XML 변환 복사 (⌃,): AI가 계산을 설명할 수 있도록 현재 값·값 타입·계산 상태·A1/R1C1 수식·직접 A1 참조값을 담습니다. 선택 안의 제목·항목 후보를 추정으로 연결하고 반복 참조는 한 번 기록합니다. 병합 계층·표시 서식은 포함하지 않습니다. 연결된 값을 읽을 수 있도록 XML 전체를 붙여넣으세요.\n\n"
+        "자동 변환을 켜면 Google Sheets나 웹에서 복사한 표는 Markdown으로, Markdown 표는 Excel에서 붙여넣을 수 있는 셀로 변환합니다.\n\n"
         f"‘그룹·분류 빈칸 채우기’: {FILL_HELP_KO}\n"
         "복사 중에는 세 메뉴가 잠시 비활성화됩니다. 큰 범위는 수십 초 걸릴 수 있습니다. 그사이 다른 내용을 복사하면 새 클립보드를 보호합니다.\n"
         "복사가 완료되면 메뉴바 아이콘이 잠깐 체크 표시로 바뀝니다.\n\n"
         "‘Tabledown 사용’의 체크는 자동 변환 상태입니다. 사선 아이콘이면 일시정지 상태이며 ⌘⌃T로 켜고 끌 수 있습니다.",
         "Excel ↔ Markdown table converter\n\n"
-        "Automatic conversion:\n"
-        "1. Copy a table from Excel/Google Sheets or Markdown (Cmd+C).\n"
-        "2. Paste into your preferred app (Cmd+V).\n"
-        "Excel tables become Markdown tables; Markdown tables paste into separate Excel cells.\n\n"
-        "Copy from the menu:\n"
-        "Select one range in Excel including headers and item names, then click a copy command. Without Cmd+C, it copies the selection for pasting into another app.\n\n"
+        "Copy from Excel\n"
+        "Use normal copy and cut in Excel as usual. To export a table, select a single range and choose a command from the menu without pressing Cmd+C.\n\n"
+        "• Copy Markdown converts displayed values and line breaks to a table. Paste it into your notes with Cmd+V.\n"
         "• Copy as XML (⌘⌃X): share displayed values, blanks, grouped structure, exact merge ranges, and source information with AI. Formula text is not included.\n"
         "• Copy as XML with Formulas (⌃,): share current values, value types, calculation state, A1/R1C1 formulas, and direct A1 reference values with AI. Headers and item names within the selection are linked as inferred context; repeated references are listed once. Merge hierarchy and display formatting are not included. Paste the complete XML so the reference values remain available.\n\n"
+        "Automatic conversion turns copied tables from Google Sheets and the web into Markdown and lets you paste copied Markdown tables into Excel cells.\n\n"
         f"Fill group and category blanks: {FILL_HELP_EN}\n"
         "All three commands pause while copying. Large selections can take tens of seconds. New clipboard content copied during this time is protected.\n"
         "The menu bar icon briefly shows a checkmark after successful copying.\n\n"

@@ -15,6 +15,7 @@ if sys.platform == "darwin":
     )
 
     from tablemark.app import TabledownApp
+    from tablemark.web_clipboard import MAC_WEB_CUSTOM_TYPE, with_markdown
     from tablemark.clipboard import (
         EXPLICIT_EXPORT_MARKER_TYPES,
         HTML_TYPES,
@@ -184,8 +185,9 @@ class MarkdownHtmlEncodingTests(unittest.TestCase):
 
             self.assertEqual(
                 {str(pb_type) for pb_type in pasteboard.types()},
-                STRING_TYPES | HTML_TYPES | set(EXPLICIT_EXPORT_MARKER_TYPES),
+                STRING_TYPES | HTML_TYPES | set(EXPLICIT_EXPORT_MARKER_TYPES) | {MAC_WEB_CUSTOM_TYPE},
             )
+            self.assertEqual(bytes(pasteboard.dataForType_(MAC_WEB_CUSTOM_TYPE)), with_markdown(markdown))
             for pb_type in stale_types:
                 self.assertIsNone(pasteboard.dataForType_(pb_type))
             for pb_type in STRING_TYPES:

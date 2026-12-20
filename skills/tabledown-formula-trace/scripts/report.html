@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Tabledown 수식 분석</title>
+<style>
+:root { --ink:#132e32; --muted:#52666a; --line:#d9e1df; --pine:#106959; --soft:#e6f5ef; --rust:#9e3719; --sand:#fff3e7; --mono:ui-monospace,SFMono-Regular,Consolas,monospace }
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7f6;color:var(--ink);font:15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+header{background:#103738;color:white}
+.top,main,footer{max-width:1190px;margin:auto;padding:0 28px}
+.top,.bar,.celltitle,.head,.match,.nav,.path{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top{min-height:70px;padding-block:15px;justify-content:space-between}
+.brand{display:flex;gap:10px;align-items:center;font-size:18px;letter-spacing:-.25px;font-weight:700}
+.svg{border:1px solid #86e1c2;border-radius:5px;padding:4px;color:#86e1c2;font:700 17px var(--mono)}
+#file{font-size:14px;color:#d5efeb}
+main{padding-block:26px 0}
+h1,h2,h3,p{margin:0}
+h1{font-size:24px;line-height:1.35;letter-spacing:-.6px}
+h2{font-size:19px;letter-spacing:-.32px}
+h3{font-size:15px}
+.bar,.celltitle,.head{justify-content:space-between}
+.bar{margin-bottom:19px}
+small,.fine,#summary{color:var(--muted);font-size:13px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:white;border-radius:7px;padding:6px 11px;transition:background .12s}
+button:hover{background:#f0f7f5;border-color:#85b5aa}
+button:focus-visible,input:focus-visible{outline:3px solid #188a7c;outline-offset:2px}
+button:disabled{opacity:.52;cursor:default}
+button:disabled:hover{background:#fff;border-color:var(--line)}
+input{display:block;border:1px solid #bccdca;width:100%;padding:10px 12px;border-radius:7px;background:#fcfdfd;min-width:0}
+.layout{display:grid;grid-template-columns:minmax(244px,28%) minmax(0,1fr);gap:22px;align-items:start}
+aside,.card{background:#fff;border:1px solid var(--line);border-radius:12px}
+aside{overflow:hidden;position:sticky;top:16px}
+.filter{padding:18px 16px 14px}
+.filter label{font-weight:650;display:block;margin-bottom:9px}
+#list{overflow:auto;max-height:calc(100vh - 250px);min-height:160px;padding:0 10px 12px}
+.group{color:var(--muted);font-size:12px;font-weight:650;padding:14px 8px 6px}
+.group:first-child{padding-top:0}
+.cellbtn,.row{display:grid;align-items:center;width:100%;gap:10px;text-align:left;min-width:0}
+.cellbtn{grid-template-columns:minmax(0,1fr) auto;border-color:transparent;padding:8px 9px;font-size:14px}
+.cellbtn[aria-current=true],button.chosen{background:var(--soft);color:var(--pine);border-color:#add6ca;font-weight:700}
+.num{font-variant-numeric:tabular-nums;font-weight:650;text-align:right;max-width:135px}
+.cellbtn .num{max-width:92px}
+.nav{gap:7px;font-size:13px}
+.path{gap:7px}
+.path button{font-size:13px;padding:5px 9px}
+.path .arrow{font-size:14px;color:#777}
+.card{padding:23px 24px;margin-bottom:18px;min-width:0}
+.card:last-child{margin-bottom:0}
+.navline{margin-bottom:16px}
+.celltitle{margin:0 0 14px}
+.value{font-size:34px;font-weight:730;font-variant-numeric:tabular-nums;letter-spacing:-.8px;line-height:1.2;white-space:pre-wrap}
+.formula{font:15px/1.65 var(--mono);padding:13px 16px;border:1px solid var(--line);border-radius:8px;color:#20424a;background:#f5f8f7;white-space:pre-wrap;overflow-wrap:anywhere}
+.pill{display:inline-block;padding:3px 9px;border-radius:6px;font-size:12px;font-weight:650;background:var(--soft);color:var(--pine)}
+.danger{background:var(--sand);color:var(--rust)}
+.error{color:var(--rust)}
+.match{margin-top:13px;font-size:14px}
+.match code,.row code{font:13px/1.6 var(--mono);color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.head{margin-bottom:10px}
+.row{grid-template-columns:minmax(120px,1fr) minmax(95px,1.55fr) minmax(56px,.58fr) 14px;border-width:0 0 1px;border-radius:0;padding:13px 6px;font-size:14px}
+.row:last-child{border:none}
+.row .pill{margin-left:6px}
+.chev{font-size:19px;color:#48766d;text-align:right}
+.tip{margin-top:12px;font-size:13px;color:var(--muted)}
+.tip:first-child{margin-top:0}
+.warn{border-color:#edd2bc;background:#fffcf8;margin-bottom:18px;padding:14px 18px}
+.warn h3{color:var(--rust);margin-bottom:6px}
+.warn .path+.path{margin-top:6px}
+#notices:empty{display:none}
+#notices:not(:empty){margin-bottom:18px}
+footer{padding-block:20px 32px;font-size:13px;color:var(--muted)}
+details{border-top:1px solid var(--line);padding:14px 0}
+summary{cursor:pointer;font-weight:600}
+details p{margin-top:8px}
+@media(max-width:740px){
+ .top,main,footer{padding-inline:15px}.top{min-height:56px}.brand{font-size:16px}main{padding-top:16px}.bar{gap:5px;margin-bottom:15px}h1{font-size:20px}
+ .layout{display:flex;flex-direction:column;gap:14px}.layout>*,aside{width:100%;position:static}
+ aside{order:2}#detail{order:1}#list{max-height:360px}
+ .card{padding:16px;margin-bottom:14px}.value{font-size:27px}.celltitle{gap:8px}.formula{padding:10px 12px;font-size:14px}
+ .row{grid-template-columns:minmax(0,1fr) minmax(45px,.55fr) 12px;column-gap:7px;row-gap:3px}
+ .row code{grid-row:2;grid-column:1/-1}.row .num{grid-column:2;grid-row:1}.row .chev{grid-column:3;grid-row:1}
+}
+@media print{header,.nav,aside{display:none}.layout{display:block}body{background:white}.card{break-inside:avoid}.row{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div class="top"><div class="brand"><span class="svg" aria-hidden="true">ƒx</span>Tabledown</div><span id="file"></span></div></header>
+<main>
+ <div class="bar"><h1>수식과 참조 셀</h1><div id="summary"></div></div>
+ <div id="notices"></div>
+ <div class="layout">
+  <aside id="directory"><div class="filter"><label for="search">분석한 셀</label><input type="search" id="search" autocomplete="off" placeholder="시트명, 주소, 수식 검색"></div><div id="list"></div></aside>
+  <article id="detail" aria-live="polite" aria-label="선택한 셀 분석"></article>
+ </div>
+ <noscript>이 파일에서 수식 경로를 탐색하려면 브라우저의 JavaScript가 필요합니다.</noscript>
+</main>
+<footer><details id="limits"><summary>분석 범위와 한계</summary></details>
+<p id="foot"></p></footer>
+<script id="data" type="application/json">__TRACE_DATA__</script>
+<script>
+"use strict";
+const byId=id=>document.getElementById(id);
+const report=JSON.parse(byId("data").textContent);
+const records=new Map(report.nodes.map(n=>[n.cell,n]));
+const targets=new Set(report.targets);
+const dependents=new Map();
+for(const n of report.nodes){
+ for(const ref of n.references||[])for(const c of ref.cells||[]){
+  if(!dependents.has(c))dependents.set(c,new Set());
+  dependents.get(c).add(n.cell);
+ }
+}
+const el=(tag,text,cls="")=>{
+ const node=document.createElement(tag);
+ if(text!==undefined)node.textContent=text;
+ if(cls)node.className=cls;
+ return node;
+};
+const append=(parent,tag,text,cls)=>{const a=el(tag,text,cls);parent.append(a);return a;};
+const short=(s,size=45)=>s.length>size?s.slice(0,size-1)+"…":s;
+function value(n){
+ if(n.kind==="blank")return "빈칸";
+ if(n.kind==="uncached")return "저장 결과 없음";
+ if(n.value===null)return "확인 불가";
+ if(n.value==="")return '""';
+ if(n.kind==="number"&&/^-?\d+(\.\d+)?$/.test(n.value)){
+  const [whole,part]=n.value.split(".");
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g,",")+(part?"."+part:"");
+ }
+ return n.value;
+}
+const label=s=>s.replace(/^'(.*)'!([A-Z]+\d+)$/,(_,sheet,pos)=>sheet.replace(/''/g,"'")+"!"+pos);
+const labels={
+ xml_value_only:"XML에는 참조값만 있습니다. 이 셀의 원래 수식은 확인할 수 없습니다.",
+ missing_cache:"파일에 Excel 계산 결과가 저장되지 않았습니다.",
+ cycle:"순환 참조 경로가 있습니다.", excel_error:"Excel에서 오류가 관찰됐습니다.",
+ local_formula_scope:"LET 또는 LAMBDA의 지역 이름은 확정하지 않았습니다.",
+ external_reference:"외부 통합문서를 열지 않았습니다.",dynamic_reference:"실행 중 결정되는 참조를 확정하지 않았습니다.",
+ structured_or_external_reference:"구조적 참조 또는 외부 참조를 전개하지 않았습니다.",
+ whole_row_or_column_reference:"행·열 전체 참조는 값이나 수식이 저장된 셀만 표시합니다. 전체 범위를 검산하지 않았습니다.",
+ whole_row_or_column_not_exported:"행·열 전체 참조는 수식 XML에 포함되지 않았습니다.",
+ sparse_scan_limit:"행·열 전체에서 저장된 셀을 찾는 작업이 한도에 도달했습니다.",
+ array_or_data_table:"배열 수식 또는 데이터 표의 개별 결과는 검산하지 않았습니다.",
+ range_limit:"한 범위의 셀 수 한도에 도달했습니다.",depth_limit:"추적 깊이 한도에 도달했습니다.",
+ node_limit:"추적할 셀 수 한도에 도달했습니다.",edge_limit:"참조 수 한도에 도달했습니다.",
+ missing_sheet:"대상 시트를 찾지 못했습니다.",reference_not_exported:"수식에 적힌 참조가 XML에 없습니다.",
+ not_in_export:"이 셀의 값은 XML에 없습니다.",formula_error_literal:"수식에 오류 표시가 포함됐습니다."
+};
+const messages={agrees:"기록값과 일치",differs:"기록값과 차이",no_saved_result:"기록값 없이 검산"};
+const address=String(report.workbook);
+byId("file").textContent=address;
+const sheets=new Set(report.nodes.map(n=>n.cell.slice(0,n.cell.lastIndexOf("!"))));
+byId("summary").textContent="시트 "+sheets.size+"개  ·  셀 "+records.size+"개  ·  수식 "+report.nodes.filter(n=>n.formula).length+"개";
+byId("foot").textContent=(report.input==="xml"?"제공한 수식 XML에 기록된 값입니다.":"통합문서에 저장된 값입니다.")+" Excel에서 다시 계산하지 않았습니다.";
+const limits=byId("limits");
+append(limits,"p","연결된 수식과 입력은 이 보고서에서 추적한 범위에 한합니다. 원본 파일의 최신 계산 여부는 확인하지 않았습니다.");
+if(report.input==="xml")append(limits,"p","내보내지 않은 셀의 수식은 알 수 없습니다. 서로 다른 XML이 같은 시점에 생성됐다는 보장은 없습니다.");
+const incomplete=report.notes.includes("calculation_incomplete");
+const warning=incomplete?append(byId("notices"),"section",undefined,"card warn"):null;
+if(warning){
+ append(warning,"h3","Excel에서 계산이 끝나기 전에 복사한 값이 있습니다.");
+ append(warning,"p","기록값이 검산 결과와 일치해도 최종 금액은 달라질 수 있습니다. Excel에서 계산이 끝난 뒤 해당 범위를 다시 복사하세요.");
+}
+for(const c of report.calculation){
+ const mode=["automatic","auto"].includes(c.mode)?"자동 계산":c.mode==="manual"?"수동 계산":"계산 모드 미확인";
+ if(report.input==="xml"){
+  const state=c.state==="calculating"?"계산 중":c.state==="pending"?"계산 대기":
+   c.status==="calculation_incomplete"?"계산 미완료":c.state==="done"?"복사 시 계산 완료":"계산 상태 미확인";
+  const row=c.sheet+"!"+c.range+" · "+mode+" · "+state;
+  append(limits,"p",row);
+  if(warning&&(["calculating","pending"].includes(c.state)||c.status==="calculation_incomplete"))
+   append(warning,"p",row,"tip");
+ }else append(limits,"p",mode+(c.recalc_requested?" · 파일에 다시 계산하라는 설정이 있습니다.":""));
+}
+append(limits,"p","표시된 참조는 계산에 쓰일 수 있는 후보입니다. 입력값으로 직접 대조할 수 있을 때에만 일치 행을 표시합니다.");
+const historyStack=[];
+let current=report.targets[0];
+function link(cell,caption,cls){
+ const button=el("button",caption||label(cell),cls);
+ button.addEventListener("click",()=>select(cell));
+ return button;
+}
+function notice(title,paths){
+ const card=append(byId("notices"),"section",undefined,"card warn");
+ append(card,"h3",title);
+ for(const path of paths.slice(0,5)){
+  const line=append(card,"div",undefined,"path");
+  for(const [idx,id] of path.entries()){
+   if(idx)append(line,"span","→","arrow");
+   line.append(link(id));
+  }
+ }
+ if(paths.length>5)append(card,"p","대표 경로 5개만 표시했습니다.","tip");
+}
+if(report.error_paths.length)notice("같은 Excel 오류가 나타난 경로",report.error_paths.map(e=>e.path));
+if(report.cycles.length)notice("순환 참조",report.cycles);
+if(report.differences.length)notice("기록값과 검산 결과가 다른 셀",report.differences.map(d=>[d.cell]));
+if(report.pattern_exceptions.length)notice("이웃한 수식과 규칙이 다른 셀",report.pattern_exceptions.map(d=>[d.cell]));
+const limited=report.nodes.filter(n=>n.issues.some(i=>!["excel_error","missing_cache","cycle","xml_value_only","single_cell_array_lookup"].includes(i)));
+if(limited.length)notice("참조나 값을 일부 확인하지 못한 셀",limited.map(n=>[n.cell]));
+function renderList(){
+ const list=byId("list"),filter=byId("search").value.trim().toLowerCase();
+ list.replaceChildren();
+ let previous;
+ for(const n of report.nodes){
+  if(filter&&![n.cell,label(n.cell),n.formula||""].some(s=>s.toLowerCase().includes(filter)))continue;
+  if(previous!==n.depth){
+   append(list,"div",n.depth?"참조 "+n.depth+"단계":"기준 셀","group");
+   previous=n.depth;
+  }
+  const b=link(n.cell," ","cellbtn");
+  b.dataset.cell=n.cell;
+  b.replaceChildren();
+  b.setAttribute("aria-current",String(n.cell===current));
+  append(b,"span",label(n.cell));
+  append(b,"span",short(value(n),15),"num"+(n.kind==="error"?" error":""));
+  list.append(b);
+ }
+ if(!list.childElementCount)append(list,"p","일치하는 셀이 없습니다.","tip");
+}
+function renderConnections(root,title,ids,chosen){
+ const cells=Array.from(ids);
+ if(!cells.length)return;
+ const box=append(root,"section",undefined,"card");
+ const heading=append(box,"div",undefined,"head");
+ append(heading,"h2",title);
+ append(heading,"small",cells.length+"개");
+ if(chosen?.size){
+  cells.sort((a,b)=>Number(chosen.has(b))-Number(chosen.has(a)));
+ }
+ let index=0;
+ const more=el("button","다음 50개 보기");
+ function batch(){
+  more.remove();
+  for(const id of cells.slice(index,index+50)){
+   const n=records.get(id);
+   const b=link(n.cell," ","row");
+   b.replaceChildren();
+   const name=append(b,"span",label(n.cell));
+   if(chosen?.has(n.cell))append(name,"span",incomplete?"잠정 일치":"조건 일치",incomplete?"pill danger":"pill");
+   const type=n.issues.includes("xml_value_only")?"참조값만 제공":n.kind==="blank"?"빈칸":"입력값";
+   append(b,"code",n.formula?short(n.formula,100):type);
+   append(b,"span",short(value(n),24),"num"+(n.kind==="error"?" error":""));
+   append(b,"span","›","chev").setAttribute("aria-hidden","true");
+   box.append(b);
+  }
+  index+=50;
+  if(index<cells.length)box.append(more);
+ }
+ more.addEventListener("click",batch);batch();
+}
+function render(){
+ const n=records.get(current),root=byId("detail");
+ root.replaceChildren();
+ const card=append(root,"section",undefined,"card");
+ const tools=append(card,"div",undefined,"bar navline");
+ const stage=targets.has(current)?"기준 셀":"기준 셀에서 "+n.depth+"단계";
+ const source=incomplete?"계산 미완료 · 잠정값":report.input==="xml"?"XML 기록값":"파일 저장값";
+ append(tools,"span",stage+"  ·  "+source+"  ·  Excel 재계산 안 함","fine");
+ const nav=append(tools,"div",undefined,"nav");
+ const back=append(nav,"button","이전 셀");
+ back.disabled=!historyStack.length;
+ back.addEventListener("click",()=>select(historyStack.pop(),true));
+ const home=link(report.targets[0],"처음으로");
+ home.disabled=current===report.targets[0];nav.append(home);
+ const title=append(card,"div",undefined,"celltitle");
+ const cellName=append(title,"h2",label(n.cell));
+ cellName.tabIndex=-1;
+ append(title,"strong",value(n),"value"+(n.kind==="error"?" error":""));
+ if(n.formula)append(card,"div",n.formula,"formula");
+ else if(!n.issues.length)append(card,"p",n.kind==="blank"?"빈 셀입니다.":"이 셀에 기록된 값입니다. 수식은 없습니다.","tip");
+ for(const item of report.pattern_exceptions.filter(p=>p.cell===current)){
+  const block=append(card,"div",undefined,"match");
+  const reason={constant:"고정값",blank:"빈칸",different_formula:"다른 수식"}[item.kind];
+  append(block,"span",reason,"pill danger");
+  append(block,"span",(item.axis==="rows"?"위아래":"좌우")+" 수식을 이 칸으로 옮기면 같은 식이 됩니다.");
+  append(card,"div",item.neighbor_formula_at_cell,"formula");
+  const compare=append(card,"div",undefined,"match");
+  append(compare,"span","비교한 셀");
+  for(const origin of item.neighbors)compare.append(link(origin));
+  append(card,"p","의도한 예외인지 확인하세요. 원본은 변경하지 않았습니다.","tip");
+ }
+ const evidence=n.match_evidence;
+ if(evidence){
+  const line=append(card,"div",undefined,"match");
+  const isError=n.kind==="error";
+  append(line,"span",isError?"오류가 있는 조회·집계의 후보":incomplete?"잠정값으로 비교한 조건":"기록값으로 확인한 조건","pill"+(isError||incomplete?" danger":""));
+  append(line,"span",evidence.criteria.join(" · ")+"  /  "+evidence.searched+"행 중 "+evidence.match_count+"행 일치");
+  if(evidence.status==="first_of_multiple_matches")append(card,"p","같은 키가 여러 행에 있어 첫 번째 행을 대조했습니다.","tip");
+ }else if(n.selection)append(card,"p","가능한 참조 범위입니다. 어떤 행이나 조건이 실제로 선택됐는지는 확인하지 않았습니다.","tip");
+ const check=n.arithmetic_check||evidence?.result_check;
+ if(check){
+  const line=append(card,"div",undefined,"match");
+  const message=incomplete&&check.comparison==="agrees"?"잠정값과 일치":messages[check.comparison];
+  append(line,"span",message,"pill"+(check.comparison==="differs"||incomplete?" danger":""));
+  append(line,"code",check.expression?check.expression+" = "+check.computed:"검산값 "+check.computed);
+ }
+ for(const code of n.issues){
+  if(code==="single_cell_array_lookup")continue;
+  append(card,"p",labels[code]||("확인 필요 · "+code),"tip");
+ }
+ for(const ref of n.references||[]){
+  if(ref.unresolved)append(card,"p",label(ref.range)+" · "+(labels[ref.unresolved]||ref.unresolved),"tip");
+ }
+ const inputs=new Set((n.references||[]).flatMap(r=>r.cells||[]));
+ const via=dependents.get(current)||new Set();
+ const chosen=evidence?new Set(evidence.contributing_cells||evidence.matched_keys.flat()):null;
+ renderConnections(root,"이 셀이 참조하는 셀",inputs,chosen);
+ renderConnections(root,"이 셀을 참조하는 수식",via);
+ if(via.size)append(root,"p","분석 범위에 포함된 직접 참조만 표시합니다.","tip");
+ return cellName;
+}
+function select(id,back=false){
+ if(!records.has(id))return;
+ if(current!==id&&!back)historyStack.push(current);
+ current=id;
+ for(const b of document.querySelectorAll("#list button")){
+  b.setAttribute("aria-current",String(b.dataset.cell===current));
+ }
+ const selected=byId("list").querySelector('[aria-current="true"]');
+ if(selected){
+  const list=byId("list"),rect=selected.getBoundingClientRect(),view=list.getBoundingClientRect();
+  if(rect.top<view.top||rect.bottom>view.bottom)list.scrollTop+=rect.top-view.top-40;
+ }
+ const heading=render();
+ heading.focus({preventScroll:true});
+ const detail=byId("detail").getBoundingClientRect();
+ if(detail.top<0||detail.top>innerHeight/2)byId("detail").scrollIntoView({block:"start"});
+}
+byId("search").addEventListener("input",renderList);
+renderList();render();
+</script>
+</body>
+</html>

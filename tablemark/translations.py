@@ -4,6 +4,7 @@ DEFAULT_LANGUAGE = "en"
 SUPPORTED_LANGUAGES = ("ko", "en")
 _COMMON = {
     "menu.toggle": ("Tabledown 사용", "Use Tabledown"),
+    "menu.copy_markdown": ("마크다운 복사", "Copy Markdown"),
     "menu.copy_xml": ("XML 변환 복사", "Copy as XML"),
     "menu.fill_blanks": ("그룹·분류 빈칸 채우기", "Fill group and category blanks"),
     "menu.language": ("언어", "Language"),

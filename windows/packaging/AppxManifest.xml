@@ -54,7 +54,7 @@
 
       <uap:VisualElements
         DisplayName="Tabledown"
-        Description="Convert Excel/Google Sheets tables to Markdown — and back — with just Ctrl+C / Ctrl+V."
+        Description="Copy Excel selections as Markdown or XML and convert web tables automatically."
         BackgroundColor="#121826"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

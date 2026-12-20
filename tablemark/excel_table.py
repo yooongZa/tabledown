@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from html import escape
 import re
 
-from .converter.formula_export import MAX_SNAPSHOT_READS, MAX_VALUE_CHARACTERS
-from .converter.html_to_md import forward_fill_key_columns
+from .converter.clipboard import markdown_paste_block
+from .converter.formula_export import MAX_SNAPSHOT_READS, MAX_VALUE_CHARACTERS, MAX_XML_BYTES
+from .converter.html_to_md import forward_fill_key_columns, html_table_to_markdown
 from .converter.table_xml import TableXmlMetadata, TableXmlTitle, TableXmlTooLargeError, model_to_xml
 from .excel_formula import (
     DISPLAY_OVERFLOW, EXECUTION_FAILED, MAX_SELECTION_CELLS, PARTIAL_MERGE, TOO_MUCH_TEXT,
@@ -223,9 +224,33 @@ class _Layout:
         return titles, row
 
 
+def excel_table_selection_to_markdown(
+    selection: ExcelTableSelection, *, fill_blanks: bool, html_fragment: bool = False,
+    max_bytes: int = MAX_XML_BYTES,
+) -> tuple[str, str]:
+    """Prepare text and Excel HTML within the combined clipboard budget."""
+    table = excel_table_selection_to_html(selection)
+    markdown = markdown_paste_block(html_table_to_markdown(
+        table, fill_merged_headers=fill_blanks, preserve_layout=True,
+    ))
+    prefix = '<html><head><meta charset="utf-8"><style>td{white-space:pre-wrap}</style></head><body>'
+    suffix = '</body></html>'
+    # Windows CF_HTML adds its own document and fragment boundaries.
+    if html_fragment:
+        prefix = suffix = ""
+    text_bytes = len(markdown.encode("utf-8"))
+    budget = max_bytes - text_bytes - len(prefix) - len(suffix)
+    html = prefix + excel_table_selection_to_html(
+        selection, for_excel_paste=True, fragment_markers=not html_fragment, max_output_bytes=budget,
+    ) + suffix
+    if text_bytes + len(html.encode("utf-8")) > max_bytes:
+        raise TableXmlTooLargeError("output_too_large")
+    return markdown, html
+
+
 def excel_table_selection_to_html(
     selection: ExcelTableSelection, *, for_excel_paste: bool = False,
-    max_output_bytes: int | None = None,
+    max_output_bytes: int | None = None, fragment_markers: bool = True,
 ) -> str:
     """Reserve UTF-8 output bytes before escaping or expanding Office whitespace."""
     remaining_bytes = max_output_bytes
@@ -238,8 +263,9 @@ def excel_table_selection_to_html(
             remaining_bytes -= byte_count
 
     # Excel uses inner fragment boundaries to retain merged cells.
-    table_prefix = "<table><!--StartFragment-->" if for_excel_paste else "<table>"
-    table_suffix = "<!--EndFragment--></table>" if for_excel_paste else "</table>"
+    inner_fragment = for_excel_paste and fragment_markers
+    table_prefix = "<table><!--StartFragment-->" if inner_fragment else "<table>"
+    table_suffix = "<!--EndFragment--></table>" if inner_fragment else "</table>"
     reserve(len(table_prefix) + len(table_suffix))
     space_markup = '<!--[if mso]><span style="mso-spacerun:yes">{}</span><![endif]--><!--[if !mso]><!--><span>{}</span><!--<![endif]-->'
     space_overhead = len(space_markup.format("", ""))

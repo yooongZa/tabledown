@@ -17,6 +17,7 @@ from tablemark.converter.formula_export import (
 )
 from tablemark.converter.table_xml import TableXmlTooLargeError
 from tablemark.excel_formula import ExcelFormulaError
+from tablemark.excel_table import excel_table_selection_to_markdown
 
 from . import diagnostics, single_instance, startup_task
 from .conversion import converted_clipboard
@@ -28,7 +29,7 @@ from .logger import log
 from .settings import load_settings, save_setting
 from .win_clipboard import (
     ClipboardChangedError, ClipboardReadError, ClipboardWriteError, clipboard_change_count,
-    read_clipboard, write_clipboard, write_text_only_clipboard,
+    read_clipboard, write_clipboard, write_table_clipboard, write_text_only_clipboard,
 )
 
 WELCOME_SHOWN_KEY = "welcome_shown"
@@ -93,6 +94,7 @@ class TabledownWindowsApp:
 
         items = [
             item("toggle", self.toggle, checked=lambda _: self.enabled),
+            item("copy_markdown", self.copy_as_markdown),
             item("copy_xml", self.copy_as_xml),
             item("copy_excel_formulas", self.copy_selected_excel_formulas),
             item("copy_excel_formulas_ai", self.copy_selected_excel_formulas_for_ai),
@@ -212,21 +214,30 @@ class TabledownWindowsApp:
         if self._excel_in_front_for_hotkey("formula_export"):
             self.copy_selected_excel_formulas(None, None)
 
+    def copy_as_markdown(self, _icon, _item):
+        self._copy_excel_selection("markdown")
+
     def copy_as_xml(self, _icon, _item):
-        self._copy_selected_excel_formula_xml(compact_for_ai=False, table=True)
+        self._copy_excel_selection("table")
 
     def copy_selected_excel_formulas(self, _icon, _item):
-        self._copy_selected_excel_formula_xml(compact_for_ai=False)
+        self._copy_excel_selection("formula")
 
     def copy_selected_excel_formulas_for_ai(self, _icon, _item):
-        self._copy_selected_excel_formula_xml(compact_for_ai=True)
+        self._copy_excel_selection("ai")
 
-    def _copy_selected_excel_formula_xml(self, *, compact_for_ai, table=False):
-        prefix = "table_export" if table else "formula_export"
-        operation = "excel table" if table else "excel formula"
-        serialize = formula_selection_to_ai_xml if compact_for_ai else formula_selection_to_xml
-        if table:
-            serialize = partial(selection_to_xml, fill_blanks=bool(getattr(self, "fill_blanks", False)))
+    def _copy_excel_selection(self, kind):
+        table = kind in ("markdown", "table")
+        compact_for_ai = kind == "ai"
+        prefix = f"{kind}_export" if table else "formula_export"
+        operation = f"excel {kind}" if table else "excel formula"
+        fill_blanks = bool(getattr(self, "fill_blanks", False))
+        if kind == "markdown":
+            serialize = partial(excel_table_selection_to_markdown, fill_blanks=fill_blanks, html_fragment=True)
+        elif table:
+            serialize = partial(selection_to_xml, fill_blanks=fill_blanks)
+        else:
+            serialize = formula_selection_to_ai_xml if compact_for_ai else formula_selection_to_xml
         gate = self._formula_export_lock
         if not gate.acquire(blocking=False):
             self._show(f"{prefix}.error.in_progress")
@@ -234,6 +245,9 @@ class TabledownWindowsApp:
 
         def failed(code, stage="export failed", reason=None, *, skip_on_quit=False):
             key = f"{prefix}.error.{code}"
+            if kind == "markdown" and t(key, self.lang) == key:
+                # The two displayed-value exports use the same Excel reader.
+                key = f"table_export.error.{code}"
             if t(key, self.lang) == key:
                 key, reason = f"{prefix}.error.export_failed", "unknown"
             log(f"{operation} {stage}: {reason or code}")
@@ -258,13 +272,16 @@ class TabledownWindowsApp:
                 return failed(result.code, skip_on_quit=True)
 
             try:
-                xml = serialize(result.selection)
+                output = serialize(result.selection)
                 if stopped():
                     return
                 with self._clipboard_operation_lock:
                     if stopped():
                         return
-                    write_text_only_clipboard(xml, expected_change_count=generation)
+                    if kind == "markdown":
+                        write_table_clipboard(*output, expected_change_count=generation)
+                    else:
+                        write_text_only_clipboard(output, expected_change_count=generation)
             except ClipboardChangedError:
                 return failed("clipboard_changed", "export cancelled")
             except (FormulaXmlTooLargeError, TableXmlTooLargeError):

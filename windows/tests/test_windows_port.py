@@ -1665,7 +1665,7 @@ class StableExcelFormulaReaderTests(unittest.TestCase):
 class FormulaTextClipboardTests(unittest.TestCase):
     def test_writer_replaces_clipboard_with_text_and_generated_marker_only(self):
         fake_clipboard = mock.Mock()
-        fake_clipboard.RegisterClipboardFormat.side_effect = [49152, 49153, 49154]
+        fake_clipboard.RegisterClipboardFormat.side_effect = iter(range(49152, 49168))
         fake_con = types.SimpleNamespace(
             CF_TEXT=1,
             CF_BITMAP=2,
@@ -1765,6 +1765,7 @@ class FormulaExportActionPortableTests(unittest.TestCase):
             "clipboard_change_count",
             "read_clipboard",
             "write_clipboard",
+            "write_table_clipboard",
             "write_text_only_clipboard",
         ):
             setattr(clipboard, name, mock.Mock())

@@ -297,7 +297,7 @@ class CopyAsMarkdownActionTests(unittest.TestCase):
         for target in ("excel_table_selection_to_html", "html_table_to_markdown"):
             with self.subTest(target=target):
                 app = self._app()
-                with patch(f"tablemark.app.{target}", side_effect=ValueError("PRIVATE_VALUE")):
+                with patch(f"tablemark.excel_table.{target}", side_effect=ValueError("PRIVATE_VALUE")):
                     self._run(app)
                 self.writer.assert_not_called()
                 app._flash_icon_success.assert_not_called()

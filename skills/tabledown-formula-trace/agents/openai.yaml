@@ -1,0 +1,4 @@
+interface:
+  display_name: "Tabledown 수식 추적"
+  short_description: "여러 Excel 시트에 연결된 수식과 입력값을 추적해 계산 근거를 설명합니다"
+  default_prompt: "$tabledown-formula-trace 스킬로 이 금액이 어떻게 계산됐는지 원본 시트와 셀까지 따라가서 설명해 줘."

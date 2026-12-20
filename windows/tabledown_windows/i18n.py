@@ -10,8 +10,17 @@ LANGUAGE_KEY = "language"
 TRANSLATIONS, t = catalog({
     "table_export.success": ("선택한 표의 표시값·병합 구조를 XML로 복사했습니다.",
                              "Copied the selected table’s displayed values and merge structure as XML."),
-    ("table_export.error.in_progress", "formula_export.error.in_progress"): ("XML 복사가 이미 진행 중입니다. 완료될 때까지 기다려 주세요.",
-                                                                             "An XML copy is already in progress. Wait for it to finish."),
+    "markdown_export.success": ("선택한 표를 마크다운으로 복사했습니다.", "Copied the selection as Markdown."),
+    "markdown_export.error.clipboard_changed": ("다른 내용이 복사되어 마크다운 복사를 중단했습니다. 새 클립보드는 유지됩니다.",
+                                               "Stopped copying Markdown to keep your newer clipboard contents."),
+    "markdown_export.error.clipboard_write_failed": ("마크다운 표가 온전히 기록되지 않았을 수 있습니다. 다시 복사하세요.",
+                                                    "The Markdown table may be incomplete. Copy it again."),
+    "markdown_export.error.output_too_large": ("복사할 표가 10MB를 넘습니다. 더 작은 범위를 선택하세요.",
+                                              "The table exceeds 10 MB. Select a smaller range."),
+    "markdown_export.error.export_failed": ("선택한 표를 마크다운으로 복사하지 못했습니다.",
+                                           "Could not copy the selection as Markdown."),
+    ("markdown_export.error.in_progress", "table_export.error.in_progress", "formula_export.error.in_progress"): (
+        "복사가 이미 진행 중입니다. 완료될 때까지 기다려 주세요.", "A copy is already in progress. Wait for it to finish."),
     "table_export.error.clipboard_changed": ("표를 읽는 동안 새 내용이 복사되어 XML 복사를 취소했습니다. 새 클립보드는 유지됩니다.",
                                              "New content was copied while the table was being read. XML copying was cancelled and the newer clipboard is preserved."),
     "table_export.error.clipboard_write_failed": ("XML을 클립보드에 기록하지 못했습니다. 클립보드 내용이 완전하지 않을 수 있으니 다시 복사하세요.",
@@ -91,11 +100,8 @@ TRANSLATIONS, t = catalog({
     "help.message": (
         "Excel ↔ Markdown 표 변환기\n\n"
         f"그룹·분류 빈칸 채우기: {FILL_HELP_KO}\n\n"
-        "사용법:\n"
-        "1. Excel/스프레드시트 또는 마크다운 표를 복사 (Ctrl+C)\n"
-        "2. 원하는 앱에서 그대로 붙여넣기 (Ctrl+V)\n\n"
-        "Excel 표를 복사하면 마크다운 에디터에서 Markdown 표로 붙고,\n"
-        "Markdown 표를 복사하면 Excel에서 셀에 분리되어 붙습니다.\n\n"
+        "Excel에서 일반 복사와 잘라내기는 그대로 사용하세요. Markdown 표가 필요하면 범위 하나를 선택한 뒤 Ctrl+C 없이 트레이의 ‘마크다운 복사’를 누르세요. 셀에 표시된 값과 줄바꿈을 담은 표를 Ctrl+V로 붙여넣을 수 있습니다.\n\n"
+        "자동 변환을 켜면 Google Sheets나 웹에서 복사한 표는 Markdown으로, Markdown 표는 Excel에서 붙여넣을 수 있는 셀로 변환합니다.\n\n"
         "일반 XML: Excel에서 제목 행과 데이터를 선택하고 ‘XML 변환 복사’ 또는 Ctrl+Alt+X를 누릅니다. 표시값·빈칸·병합 계층·출처를 담으며 먼저 복사할 필요가 없습니다.\n"
         "Excel 수식이 포함된 한 영역을 선택한 뒤 트레이 메뉴의\n"
         "‘셀 값·수식·참조를 XML로 복사’ 를 누르거나 Ctrl+Alt+E 를 누르면 모든 셀의 주소·값 타입·원시값·계산 상태·A1/R1C1 수식과 직접 A1 참조값이 셀 그리드 XML로 복사됩니다. 병합 계층·표시 서식은 포함하지 않으며 XML에 그 제한을 표시합니다.\n"
@@ -106,11 +112,8 @@ TRANSLATIONS, t = catalog({
         "단축키 Ctrl+Alt+T 로 변환을 켜고 끌 수 있습니다.",
         "Excel ↔ Markdown table converter\n\n"
         f"Fill group and category blanks: {FILL_HELP_EN}\n\n"
-        "How to use:\n"
-        "1. Copy a table from Excel/Sheets or a Markdown table (Ctrl+C)\n"
-        "2. Paste in any app (Ctrl+V)\n\n"
-        "Excel tables paste as Markdown in a Markdown editor,\n"
-        "and Markdown tables paste into separate cells in Excel.\n\n"
+        "Use normal copy and cut in Excel as usual. For Markdown, select one range and choose Copy Markdown from the tray without pressing Ctrl+C. Press Ctrl+V to paste the displayed values and line breaks.\n\n"
+        "Automatic conversion turns copied tables from Google Sheets and the web into Markdown and lets you paste copied Markdown tables into Excel cells.\n\n"
         "General XML: select headers and data in Excel, then choose Copy as XML or press Ctrl+Alt+X. It includes displayed values, blanks, merges and source metadata. No prior clipboard copy is needed.\n"
         "Select one formula range in Excel, then click ‘Copy cell values, formulas, and references as XML’\n"
         "in the tray menu or press Ctrl+Alt+E to copy every cell address, value type, raw value, calculation state, A1/R1C1 formula, and direct A1 reference value as cell-grid XML. The XML explicitly says that merge hierarchy and display formatting are not included.\n"

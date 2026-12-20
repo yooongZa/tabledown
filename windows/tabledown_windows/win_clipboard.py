@@ -8,6 +8,7 @@ import pywintypes
 import win32clipboard
 import win32con
 
+from tablemark.converter.clipboard import is_excel_html
 from tablemark.web_clipboard import WINDOWS_WEB_CUSTOM_TYPE, with_markdown
 
 from .html_clipboard import CF_HTML_FORMAT_NAME, build_cf_html, extract_cf_html
@@ -18,6 +19,8 @@ _MARKER_BYTES = GENERATED_MARKER_VALUE.encode("utf-8")
 HTML_FORMAT_ID = win32clipboard.RegisterClipboardFormat(CF_HTML_FORMAT_NAME)
 GENERATED_FORMAT_ID = win32clipboard.RegisterClipboardFormat(TABLEDOWN_GENERATED_TYPE)
 WEB_CUSTOM_FORMAT_ID = win32clipboard.RegisterClipboardFormat(WINDOWS_WEB_CUSTOM_TYPE)
+EXCEL_FORMAT_IDS = tuple(win32clipboard.RegisterClipboardFormat(name)
+                         for name in ("Biff12", "Biff8", "Biff5", "Biff4", "Biff3", "Biff"))
 TEXT_FORMATS = {win32con.CF_TEXT, win32con.CF_OEMTEXT, win32con.CF_UNICODETEXT}
 DROP_FORMAT_NAME_TO_ID = {
     CF_HTML_FORMAT_NAME: HTML_FORMAT_ID,
@@ -74,10 +77,16 @@ def read_clipboard() -> dict:
     has_html = False
     try:
         with _open_clipboard():
+            # Do not materialize delayed Excel data or replace the OLE owner.
+            if any(win32clipboard.IsClipboardFormatAvailable(fmt) for fmt in EXCEL_FORMAT_IDS):
+                return {"native_excel": True}
             result = {"generated": True} if has_generated_marker(opened=True) else {}
             has_html = win32clipboard.IsClipboardFormatAvailable(HTML_FORMAT_ID)
             if has_html:
-                if html := extract_cf_html(win32clipboard.GetClipboardData(HTML_FORMAT_ID)):
+                raw = win32clipboard.GetClipboardData(HTML_FORMAT_ID)
+                if is_excel_html(raw):
+                    return {"native_excel": True}
+                if html := extract_cf_html(raw):
                     result["html"] = html
             if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
                 if text := win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT):
@@ -158,16 +167,34 @@ def write_clipboard(
             win32clipboard.SetClipboardData(fmt, data)
 
 
-def write_text_only_clipboard(text: str, *, expected_change_count: int | None = None) -> None:
-    """Verify text and marker under the same lock. Never retry after EmptyClipboard."""
+def _write_export(text: str, extra: dict[int, bytes], expected_change_count: int | None) -> None:
+    """Verify all requested formats under the same lock. Never retry after EmptyClipboard."""
     with _open_clipboard(expected_change_count):
         try:
             win32clipboard.EmptyClipboard()
             win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
+            for fmt, payload in extra.items():
+                win32clipboard.SetClipboardData(fmt, payload)
             win32clipboard.SetClipboardData(GENERATED_FORMAT_ID, _MARKER_BYTES)
             if win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT) != text:
                 raise ClipboardWriteError("clipboard_write_failed")
+            for fmt, payload in extra.items():
+                # Windows may pad the underlying memory block with zeros.
+                actual = win32clipboard.GetClipboardData(fmt)
+                if not actual.startswith(payload) or actual[len(payload):].strip(b"\0"):
+                    raise ClipboardWriteError("clipboard_write_failed")
             if not _marker_matches(win32clipboard.GetClipboardData(GENERATED_FORMAT_ID)):
                 raise ClipboardWriteError("clipboard_write_failed")
         except Exception:
             raise ClipboardWriteError("clipboard_write_failed") from None
+
+
+def write_text_only_clipboard(text: str, *, expected_change_count: int | None = None) -> None:
+    _write_export(text, {}, expected_change_count)
+
+
+def write_table_clipboard(text: str, html: str, *, expected_change_count: int | None = None) -> None:
+    extra = {HTML_FORMAT_ID: build_cf_html(html)}
+    if custom := with_markdown(text):
+        extra[WEB_CUSTOM_FORMAT_ID] = custom
+    _write_export(text, extra, expected_change_count)

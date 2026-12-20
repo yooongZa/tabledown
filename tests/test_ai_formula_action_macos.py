@@ -228,7 +228,7 @@ class AiFormulaActionTests(unittest.TestCase):
         self.assertFalse(app._explicit_export_lock.locked())
         app.lang = "en"
         app._update_explicit_export_menu()
-        self.assertEqual(app.copy_markdown_item.title, "")
+        self.assertEqual(app.copy_markdown_item.title, "Copy Markdown")
         self.assertEqual(app.copy_xml_item.title, "Copy as XML")
         self.assertEqual(app.copy_excel_formulas_item.title, "Copy as XML with Formulas")
 

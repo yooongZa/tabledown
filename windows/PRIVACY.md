@@ -1,6 +1,6 @@
 # Tabledown — Privacy Policy / 개인정보 처리방침
 
-_Last updated: 2026-07-21_
+_Last updated: 2026-12-20_
 
 Tabledown is a Windows tray utility that converts spreadsheet tables (Excel /
 Google Sheets) to Markdown — and Markdown tables back into a
@@ -14,14 +14,16 @@ spreadsheet-pasteable format — by watching the system clipboard.
   it detects a table, writes the converted text/HTML formats back to the **same
   clipboard**. All conversion happens **on your PC**; nothing is sent to any
   external server.
+- Tabledown 0.3.7 and later leave recognized native Excel copies and cuts untouched. **Copy Markdown** reads the displayed values and merges of the selected Excel range on your PC and writes Markdown and HTML to the clipboard.
 - When you choose **Copy as XML**, the app reads the current Excel selection's displayed values, blank cells, merge ranges and source addresses locally, then writes XML to the clipboard. It does not read a previously copied table as a substitute.
-- When you explicitly choose **Copy cell values, formulas, and references as XML**, the app locally
+- When you explicitly choose **Copy cell values, formulas, and references as XML** or **Copy compact XML for AI**, the app locally
   reads cell values, blanks, formula text, and addresses from the current
   Microsoft Excel selection, plus current values from direct static A1 references
   in the same workbook, and writes XML to the same clipboard. Cell values and
   formulas are never written to the diagnostic log or sent to any server.
 - Tabledown has **no network connections, no telemetry, no analytics, no ads, no
-  account sign-in, and no access** to your location, contacts, photos, or files.
+  account sign-in, and no access** to your location, contacts or photos.
+- The separate formula analysis skill is not bundled with the tray app. Its local script reads the workbook or XML you specify. Saved reports may include cell values and formulas.
 - A local diagnostic log is written only to
   `%LOCALAPPDATA%\Tabledown\Tabledown.log` to help confirm the app is working.
   It records short status messages (e.g. "clipboard formats updated") — **not**
@@ -45,13 +47,15 @@ Contact: <sukmack@gmail.com>
 - 앱은 Windows 클립보드의 현재 내용을 로컬에서 읽고, 표를 감지하면 변환한
   text/HTML 형식을 **같은 클립보드**에 다시 기록합니다. 모든 변환은 **사용자의 PC
   안에서만** 처리되며 외부 서버로 전송되지 않습니다.
+- 0.3.7부터는 Excel의 일반 복사·잘라내기를 식별하면 클립보드를 그대로 둡니다. **‘마크다운 복사’**를 선택하면 현재 Excel 선택 영역의 표시값과 병합 범위를 PC에서 읽어 Markdown과 HTML을 클립보드에 씁니다.
 - **‘XML 변환 복사’** 를 실행하면 현재 Excel 선택 영역의 표시값·빈칸·병합 범위·출처 주소를 로컬에서 읽어 클립보드에 XML로 기록합니다. 과거에 복사한 표를 대신 읽지 않습니다.
-- 사용자가 **‘셀 값·수식·참조를 XML로 복사’** 를 명시적으로 실행한 경우에만 현재 Microsoft
+- 사용자가 **‘셀 값·수식·참조를 XML로 복사’** 또는 **‘AI용 간결 복사’**를 실행하면 현재 Microsoft
   Excel 선택 영역의 셀 값·빈칸·수식·주소와 수식에 직접 적힌 같은 통합문서의 정적 A1
   참조값을 로컬에서 읽어 같은 클립보드에 XML을 기록합니다. 셀 값과 수식 내용은 진단
   로그에 기록되거나 외부 서버로 전송되지 않습니다.
 - Tabledown은 **네트워크 연결, 텔레메트리, 분석, 광고, 계정 로그인이 전혀 없으며**,
-  위치·연락처·사진·파일에 접근하지 않습니다.
+  위치·연락처·사진에 접근하지 않습니다.
+- 수식 분석 스킬은 트레이 앱에 포함되지 않습니다. 스킬의 로컬 스크립트는 지정한 통합문서나 XML을 읽으며, 저장한 보고서에는 셀 값과 수식이 들어갈 수 있습니다.
 - 진단 로그는 앱 동작 확인용으로 `%LOCALAPPDATA%\Tabledown\Tabledown.log` 에만
   저장됩니다. 짧은 상태 메시지(예: "clipboard formats updated")만 기록하고 클립보드
   원문 전체는 기록하지 않으며, 외부로 전송되지 않고 사용자가 직접 삭제할 수 있습니다.

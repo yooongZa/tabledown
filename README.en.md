@@ -2,7 +2,7 @@
 
 <img src="assets/generated/tablemark_app_1024.png" width="80" alt="Tabledown icon">
 
-**Copy a table from Excel or Google Sheets and paste it into an AI chat.** Tabledown preserves rows and columns in Markdown. You can also paste a Markdown table from your chat back into a spreadsheet.
+**Select a range in Excel and choose Copy Markdown in Tabledown.** Paste it into a chat or note with rows and columns intact. Tables copied from Google Sheets or the web convert automatically.
 
 In desktop Excel, copy formulas, results and directly referenced cell values from other sheets in the same workbook together as XML. Tabledown runs in the macOS menu bar or Windows system tray.
 
@@ -18,13 +18,20 @@ In desktop Excel, copy formulas, results and directly referenced cell values fro
 On Mac, open the DMG and drag the app into Applications. The download is signed with Developer ID and notarized by Apple.
 On Windows, extract the ZIP and run `Tabledown-Windows.exe`. No Python installation is needed. For the optional self-signed MSIX, see the [Windows guide](windows/README.md).
 
-## Usage
+## Copying tables
 
-1. Launch Tabledown and find the table icon in the menu bar or system tray.
-2. Copy a table from Excel or Google Sheets.
-3. Paste into Obsidian or a Markdown document. To go back, copy a Markdown table and paste it into Excel cells.
+Starting with macOS 0.6.7 and Windows 0.3.7, use the command that fits your destination.
 
-Use `Cmd+C` / `Cmd+V` on Mac or `Ctrl+C` / `Ctrl+V` on Windows. There is no separate Copy Markdown menu. The original HTML table is retained for Excel and Word. To get Markdown source, use your destination app’s **Paste as Plain Text** command.
+| Task | How to copy |
+| --- | --- |
+| Keep formulas when moving cells in Excel | Copy or cut as usual. Tabledown leaves recognized Excel clipboard data untouched. |
+| Send Excel values to notes or AI | Select a range, choose **Copy Markdown** from the menu bar or tray, then paste. No prior copy is needed. This works even with automatic conversion off. |
+| Send Google Sheets or web tables as Markdown | Copy the table, wait briefly, then paste. If the destination prefers HTML, use Paste as Plain Text. |
+| Paste Markdown into Excel | Copy the Markdown source, wait briefly for conversion, then paste into the first cell. |
+
+**Earlier versions.** On macOS 0.6.6 and Windows 0.3.6, automatic conversion can cancel Excel copy or cut operations or turn formulas into fixed values. Turn off **Use Tabledown** before moving cells, then copy again from the original selection.
+
+**Returning a table from Obsidian to Excel on Windows.** If a line break creates an extra row, turn on automatic conversion and paste the Markdown source into a blank Notepad document. Copy the table from Notepad, wait briefly, then paste into Excel.
 
 ## Share Excel tables with AI
 
@@ -35,11 +42,19 @@ For example, if a formula on the Summary sheet directly references `Sales!B2`, t
 | Export | Included information | Mac | Windows |
 | --- | --- | --- | --- |
 | General XML | Displayed values, blanks, merge structure, and source | `⌘⌃X` | `Ctrl+Alt+X` |
-| Formula XML | Current values, formulas, direct reference values, and calculation state | `⌃,` (0.6.6) · `⌘⌃E` (0.6.5) | `Ctrl+Alt+E` |
+| Formula XML | Current values, formulas, direct reference values, and calculation state | `⌃,` (Control + comma) | `Ctrl+Alt+E` |
 
 On Mac, **Copy as XML with Formulas** puts repeated references in a shared list. Windows offers separate **Copy cell values, formulas, and references as XML** and **Copy compact XML for AI** commands.
 
 XML exports support up to **10,000 selected cells**, **5,000,000 cell-value characters**, and **10 MB of output**. Formula XML reads Excel’s current values without recalculating. Use general XML for displayed formatting and merge structure. Unsupported or unreadable references are marked as partial.
+
+### Tracing calculations across sheets
+
+Give the separate [Codex skill](skills/tabledown-formula-trace/SKILL.md) a saved `.xlsx` or `.xlsm` workbook. Ask it to explain how a total was calculated, or which cells might change if a particular rate changes.
+
+To review a pasted range, ask “Check Sales!D2:D7 for missing formulas or references to the wrong row.” The skill flags cells that differ from the pattern on both sides. You can also request an offline HTML report and click through the formulas and their inputs.
+
+For XML, supply exports of the result and its intermediate formulas from the same workbook. A referenced value alone cannot reveal its original formula. Conflicting snapshots are rejected. The skill is separate from the desktop installation.
 
 ## Settings
 
@@ -68,7 +83,9 @@ Use **Open logs for bug report** in the menu to inspect diagnostics. [Report an 
 
 All conversion happens on your device. Tabledown does not collect, sell, or share personal data. It has no account, ads, usage tracking, or external-server transmission.
 
-Automatic conversion reads the current clipboard and writes results to the same clipboard. XML copying reads the selected Excel cells. **Formula copying can also include direct A1 reference values outside the selection or on other sheets in the same workbook.** It does not open external workbooks or follow references recursively.
+Automatic conversion reads the current clipboard and writes results to the same clipboard. XML commands and the Copy Markdown command read the selected Excel cells. **Formula copying can also include direct A1 reference values outside the selection or on other sheets in the same workbook.** It does not open external workbooks or follow references recursively.
+
+The separate skill's local tool reads the files you specify. Reports can contain cell values and formulas. Check what you share with an AI assistant.
 
 Cell values and formulas are not written to diagnostic logs. The Mac log is stored locally at `~/Library/Logs/Tabledown.log` and can be deleted. [Windows privacy policy](windows/PRIVACY.md)
 

@@ -22,6 +22,31 @@ if sys.platform == "darwin":
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS pasteboard and Apple Events")
 class MacProperties(unittest.TestCase):
+    @unittest.skipUnless(Path("/Applications/Microsoft Excel.app").exists(), "Excel terminology required")
+    def test_cross_sheet_empty_string_and_error_keep_other_values(self):
+        # Reproduce a result sheet with 2, 1, 3, blank at the same addresses as
+        # the other sheet's 2400, 9600, #NAME?, 1200. Simulate only native reads.
+        handler = excel._tagged_value_handlers(reference=True)
+        handler = (handler.replace(
+            excel._TELL + " to set rawValue to get value2 of targetRange",
+            'set rawValue to {{2400}, {9600}, {""}, {1200}, {""}, {""}}',
+        ).replace("get value2 of every cell of targetRange", '{2, 1, 3, "", "", ""}')
+          .replace("get has formula of cell i of targetRange", "(i is not 5)")
+          .replace("get value2 of cell i of targetRange", 'item i of {2400, 9600, missing value, 1200, "", ""}')
+          .replace(excel._TELL, "tell me"))
+        start = handler.index("    try")
+        end = handler.index("end excelReferenceErrorText")
+        handler = handler[:start] + '    if cellIndex is 3 then return "#NAME?"\n' + handler[end:]
+        script = (
+            'using terms from application "Microsoft Excel"\n'
+            + excel._FLATTEN_ITEMS_HANDLER + "\n" + handler
+            + "\nreturn my taggedReferenceValues(missing value, 6)\nend using terms from"
+        )
+        self.assertEqual(excel.NSAppleScriptExecutor().run(script), [
+            ["number", "2400"], ["number", "9600"], ["error", "#NAME?"],
+            ["number", "1200"], ["blank", ""], ["text", ""],
+        ])
+
     @given(
         st.text(alphabet="abc 한글🙂日本語", min_size=1, max_size=32),
         st.booleans(),

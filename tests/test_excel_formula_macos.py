@@ -459,10 +459,13 @@ class ExcelFormulaReaderTests(unittest.TestCase):
         self.assertIn("taggedReferenceValues", reference_source)
         self.assertIn("if expectedCellCount is 1 then", reference_source)
         self.assertIn("set rawValue to get value2 of targetRange", reference_source)
-        self.assertIn(
-            "set rawValues to get value2 of every cell of targetRange",
-            reference_source,
-        )
+        # Excel can silently resolve a detached cell or "every cell" on the
+        # active sheet, even if the original range named another worksheet.
+        self.assertNotIn("every cell of targetRange", reference_source)
+        self.assertNotIn("set targetCell to get cell", reference_source)
+        self.assertIn("get value2 of cell i of targetRange", reference_source)
+        self.assertIn("get has formula of cell i of targetRange", reference_source)
+        self.assertIn("get address of cell cellIndex of targetRange", reference_source)
         self.assertNotIn("get value of targetRange", reference_source)
         self.assertIn('set end of taggedValues to {"number", rawValue}', reference_source)
         self.assertIn("on excelReferenceErrorText", reference_source)
@@ -1473,13 +1476,14 @@ class AppFormulaActionTests(unittest.TestCase):
             "Copy as XML",
         )
         self.assertEqual(app.copy_xml_item._menuitem.keyEquivalent(), "x")
-        self.assertFalse(hasattr(app, "copy_markdown_item"))
+        self.assertEqual(app.copy_markdown_item.title, "Copy Markdown")
+        self.assertEqual(app.copy_markdown_item._menuitem.keyEquivalent(), "")
         self.assertEqual(app.copy_excel_formulas_item.title, "Copy as XML with Formulas")
         menu_titles = [getattr(item, "title", None) for item in app.menu.values()]
         copy_titles = [title for title in menu_titles if title and title.startswith("Copy")]
         self.assertEqual(
             copy_titles,
-            ["Copy as XML", "Copy as XML with Formulas"],
+            ["Copy Markdown", "Copy as XML", "Copy as XML with Formulas"],
         )
         self.assertNotIn("Copy compact XML for AI", menu_titles)
         self.assertFalse(hasattr(app, "copy_ai_formulas_item"))

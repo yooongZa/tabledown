@@ -13,17 +13,19 @@ from .clipboard import (
     ClipboardChangedError, ClipboardWriteError, RENDERED_TABLE_TYPES, clipboard_change_count,
     read_clipboard, write_clipboard, write_table_clipboard, write_text_only_clipboard,
 )
-from .converter.clipboard import convert_clipboard, markdown_paste_block as _markdown_paste_block
+from .converter.clipboard import convert_clipboard
 from .converter.formula_export import (
     MAX_XML_BYTES, FormulaXmlTooLargeError, formula_copy_notice_key, formula_selection_to_ai_xml,
 )
 from .converter.html_to_md import (
-    MultipleTablesError, forward_fill_key_columns, html_table_to_markdown, html_table_to_model,
+    MultipleTablesError, forward_fill_key_columns, html_table_to_model,
 )
 from .converter.md_to_tsv import is_markdown_table, markdown_table_to_rows
 from .converter.table_xml import TableXmlTooLargeError, is_table_xml, table_xml_to_model
 from .excel_formula import ExcelFormulaError, excel_is_frontmost, read_stable_selected_excel_formulas
-from .excel_table import excel_table_selection_to_html, excel_table_selection_to_xml, read_stable_selected_excel_table
+from .excel_table import (
+    excel_table_selection_to_markdown, excel_table_selection_to_xml, read_stable_selected_excel_table,
+)
 from .hotkey import CMD, CONTROL, KEY_COMMA, KEY_T, KEY_X, GlobalHotkeys
 from .i18n import SUPPORTED_LANGUAGES, resolve_language, save_preferred_language, t
 from .logger import log
@@ -43,24 +45,6 @@ class _ExplicitExportError(RuntimeError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
-
-
-def _selected_markdown(selection, fill_blanks):
-    """Prepare text and Excel HTML within the combined clipboard budget."""
-    table = excel_table_selection_to_html(selection)
-    markdown = _markdown_paste_block(html_table_to_markdown(
-        table, fill_merged_headers=fill_blanks, preserve_layout=True,
-    ))
-    prefix = '<html><head><meta charset="utf-8"><style>td{white-space:pre-wrap}</style></head><body>'
-    suffix = '</body></html>'
-    text_bytes = len(markdown.encode("utf-8"))
-    budget = MAX_MARKDOWN_EXPORT_BYTES - text_bytes - len(prefix) - len(suffix)
-    html = prefix + excel_table_selection_to_html(
-        selection, for_excel_paste=True, max_output_bytes=budget,
-    ) + suffix
-    if text_bytes + len(html.encode("utf-8")) > MAX_MARKDOWN_EXPORT_BYTES:
-        raise _ExplicitExportError("output_too_large")
-    return markdown, html
 
 
 class TabledownApp(rumps.App):
@@ -121,6 +105,7 @@ class TabledownApp(rumps.App):
 
         self.toggle_item = item("toggle", self.toggle, "t")
         self.toggle_item.state = self.enabled
+        self.copy_markdown_item = item("copy_markdown", self.copy_as_markdown)
         self.copy_xml_item = item("copy_xml", self.copy_as_xml, "x")
         self.copy_excel_formulas_item = item(
             "copy_excel_formulas", self.copy_selected_excel_formulas, ",", modifiers=NSControlKeyMask,
@@ -149,7 +134,7 @@ class TabledownApp(rumps.App):
         self.help_item = item("help", self.show_help)
         self.quit_item = item("quit", self.quit_app)
         self.menu = [
-            self.toggle_item, self.copy_xml_item, self.copy_excel_formulas_item, None,
+            self.toggle_item, self.copy_markdown_item, self.copy_xml_item, self.copy_excel_formulas_item, None,
             self.settings_item, None, self.diagnostics_item, self.help_item, self.quit_item,
         ]
 
@@ -342,7 +327,9 @@ class TabledownApp(rumps.App):
             if export_kind in (_EXPORT_MARKDOWN, _EXPORT_TABLE):
                 selection = read_stable_selected_excel_table()
                 if export_kind == _EXPORT_MARKDOWN:
-                    text, output_html = _selected_markdown(selection, fill_blanks)
+                    text, output_html = excel_table_selection_to_markdown(
+                        selection, fill_blanks=fill_blanks, max_bytes=MAX_MARKDOWN_EXPORT_BYTES,
+                    )
                 else:
                     text = excel_table_selection_to_xml(selection, fill_blanks=fill_blanks)
                     if text is None:
@@ -456,7 +443,7 @@ class TabledownApp(rumps.App):
             log(f"explicit XML status title update failed: {type(exc).__name__}")
         self._update_explicit_export_menu()
         enabled = export_kind is None
-        for item in (self.copy_xml_item, self.copy_excel_formulas_item):
+        for item in (self.copy_markdown_item, self.copy_xml_item, self.copy_excel_formulas_item):
             try:
                 item._menuitem.setEnabled_(enabled)
             except Exception as exc:  # noqa: BLE001 - state text is best effort
@@ -466,6 +453,7 @@ class TabledownApp(rumps.App):
         """Apply localized normal/busy copy labels without losing active state."""
         active = getattr(self, "_explicit_export_active", None)
         for item, kind, key in (
+            (self.copy_markdown_item, _EXPORT_MARKDOWN, "menu.copy_markdown"),
             (self.copy_xml_item, _EXPORT_TABLE, "menu.copy_xml"),
             (self.copy_excel_formulas_item, _EXPORT_FORMULAS, "menu.copy_excel_formulas"),
         ):

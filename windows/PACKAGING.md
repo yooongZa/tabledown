@@ -90,7 +90,7 @@ Add-AppxPackage dist\Tabledown-<버전>.msix
 
 설치 후 확인할 것:
 - 알림 영역(트레이)에 Tabledown 아이콘이 뜨는가
-- Excel/Sheets 표 복사 → 마크다운 에디터 붙여넣기 → `| ... |` 변환되는가
+- Excel 범위 선택 → 트레이의 마크다운 복사 → 편집기에 표 붙여넣기. 일반 복사·잘라내기는 Excel에서 수식이 유지되는지 별도로 확인한다. Google Sheets 표는 Ctrl+C로 자동 변환한다.
 - 마크다운 표 복사 → Excel 붙여넣기 → 셀 분리되는가
 - 로그: `%LOCALAPPDATA%` 아래 Tabledown 로그 (win 포트 logger 경로)
 
