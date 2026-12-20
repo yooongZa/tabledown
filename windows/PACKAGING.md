@@ -5,7 +5,7 @@
 
 ## 기존 Store 앱 업데이트
 
-Tabledown은 [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L)에 출시되어 있다. 2026-10-07 Partner Center에서 공개 패키지 **0.2.7.0**과 아래 identity를 직접 확인했다. 신규 앱을 만들지 않고 이 제품의 **Start update**를 사용한다.
+Tabledown은 [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L)에 출시되어 있다. [Partner Center의 Tabledown 제품 개요](https://partner.microsoft.com/en-us/dashboard/products/9NGS4C0N2Z6L/overview)에서 **Start update**를 선택한다.
 
 - Store ID: `9NGS4C0N2Z6L`
 - Package Name: `LIMOD.Tabledown`
@@ -17,7 +17,7 @@ Tabledown은 [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L)�
 
 `windows-build.yml`의 자체서명 `Tabledown.Dev` 패키지는 sideload 시험용이다. 기존 Store 앱 업데이트에는 위 Store identity를 쓴다.
 
-2026-10-07: Store용 Windows 0.2.8.0 검증(193/193·EXE·identity·소스 일치) 후 Submission 5를 제출했다. 상태는 `In certification / Pre-processing`, 승인 후 자동 공개다. 사용자의 Store 설치·업데이트는 아직 검증하지 않았다.
+버전별 제출 번호와 인증·공개 상태는 [변경 이력](../CHANGELOG.md)에 기록한다.
 
 ## 왜 full-trust(mediumIL) 인가
 
@@ -144,24 +144,13 @@ cd windows
 
 ---
 
-## 5. 제출
+## 5. Microsoft Store 업데이트 제출 방법
 
-Partner Center 에서 새 submission:
-
-1. **Packages**: 위 `.msix` 업로드.
-2. **Properties → restricted capabilities**: `runFullTrust` 사용 사유 기재. 예시 문구:
-   > Tabledown is a clipboard utility that watches the system clipboard and rewrites
-   > copied spreadsheet tables into Markdown (and Markdown tables back into a
-   > spreadsheet-compatible format). Reading and writing the global clipboard from a
-   > background tray process requires full-trust (Win32 clipboard APIs); the UWP
-   > clipboard API only permits access while the app window has focus, which is
-   > incompatible with passive background conversion. No data leaves the device.
-3. **Privacy policy URL**: 필수(클립보드를 읽는 앱). README 의 개인정보 처리방침을
-   GitHub Pages/README 링크로 제공. 핵심: "모든 변환은 로컬, 외부 전송 없음".
-4. **Store listing**: 설명·스크린샷·검색 키워드(축 5 의 SEO 키워드 재활용:
-   excel to markdown, csv to markdown, clipboard, menu bar/tray, obsidian).
-5. **Age ratings(연령등급)**: IARC 설문 작성 → 등급 자동 생성(아래 5.1).
-6. 제출 → 인증 **최대 3 영업일**. 통과 후 약 15분 내 노출.
+1. 기존 제품에 초안이 있으면 버전과 작업 내역을 먼저 확인한다. 새 업데이트를 시작하면 이전 패키지와 스토어 설명이 초안에 복사된다.
+2. **Packages**에서 Store용 MSIX의 SHA-256을 같은 빌드의 `SHA256SUMS.txt`와 대조한 후 올린다. 같은 이름의 시험용 MSIX와 구분한다. 패키지 검사가 끝나면 이전 버전과 아키텍처, 지원 기기, 최소 Windows 버전을 비교한다. 새 버전이 기존 대상을 모두 지원하면 이전 패키지가 교체 대상으로 표시된다. **Save**를 누르고 목록을 다시 열어 버전을 확인한다.
+3. **Store listings**에서 한국어와 영어 [제품 설명과 업데이트 내용](STORE_LISTING.md)을 각각 저장한다. **Additional Testing Information**에서 심사용 안내를 확인한다. 권한이나 데이터 처리 방식이 바뀌면 **Properties**의 `runFullTrust` 사용 사유와 [개인정보 처리방침](PRIVACY.md)도 함께 검토한다.
+4. **Submission options**에서 인증 후 공개 시점을 확인한다. 제품 개요에서 패키지, 언어별 설명, 가격·판매 지역, 연령 등급을 확인하고 **Submit for certification**을 누른다.
+5. **In certification**이 표시되면 제출 번호와 시간을 기록한다. 인증 후에는 실제 스토어 공개 버전과 설치·업데이트 결과를 별도로 확인한다.
 
 ### 5.1 연령등급(IARC age rating) — 발급 완료
 

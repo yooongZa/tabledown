@@ -13,8 +13,8 @@
 
 - [macOS 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7)과 [Windows 0.3.7](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.7)을 12월 20일 19시 46분(한국 시각)에 공개했다. 두 태그는 구현과 제품 명세를 포함한 커밋 `a60a64c`을 가리킨다. GitHub Latest는 Mac 버전이다. 두 언어 README와 Windows 안내의 다운로드 링크를 갱신했다.
 - GitHub 공개 파일 8개를 다시 내려받아 모두 배포 전 파일과 SHA-256이 일치하는지 확인했다. [최신 Mac DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg)도 같은 파일이다. 공개 후 다운로드 링크 검사를 포함해 Mac 검사 366개가 모두 통과했다.
-- **Mac App Store**에 0.6.7(빌드 0.6.13)과 한국어·영어 소개, 업데이트 안내를 제출했다. 19시 48분 기준 심사 대기(`WAITING_FOR_REVIEW`)이며 승인 후 자동 공개된다. 한국과 미국의 스토어 공개 버전은 0.6.6이었다. TestFlight는 내부 그룹에서 0.6.13이 테스트 중임을 확인했다.
-- **Microsoft Store**용으로 `LIMOD.Tabledown` 0.3.7.0의 무서명 MSIX를 빌드해 검증했다. 19시 48분 기준 Partner Center에 제출하지 않았다. GitHub의 자체 서명 MSIX는 `Tabledown.Dev` 설치 시험용이다.
+- **Mac App Store**에 0.6.7(빌드 0.6.13)과 한국어·영어 소개, 업데이트 안내를 제출했다. 19시 55분 기준 심사 대기(`WAITING_FOR_REVIEW`)이며 승인 후 자동 공개된다. 한국과 미국의 스토어 공개 버전은 0.6.6이었다. TestFlight는 내부 그룹에서 0.6.13이 테스트 중임을 확인했다.
+- **Microsoft Store**용으로 `LIMOD.Tabledown` 0.3.7.0의 무서명 MSIX를 빌드해 검증했다. Partner Center에 한국어·영어로 소개와 변경 내용을 갱신하고 심사용 테스트 절차를 저장했다. 새 패키지만 남은 것을 확인하고 제출했다. 19시 55분 기준 제출 11은 인증 중(`In certification`)이며, 통과 후 자동 공개된다. 가격과 판매 지역은 유지했다. GitHub의 자체 서명 MSIX는 `Tabledown.Dev` 설치 시험용이다.
 
 | 배포 파일 | SHA-256 |
 | --- | --- |

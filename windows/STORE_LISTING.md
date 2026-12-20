@@ -1,7 +1,6 @@
 # Tabledown — Microsoft Store Listing (Partner Center 제출용 문구)
 
-Partner Center 의 각 입력란에 그대로 붙여넣을 수 있는 문구 모음. 영어/한국어 두 언어
-리스팅을 모두 등록하면 좋다(매니페스트가 en-US, ko-KR 리소스를 선언함).
+Tabledown 0.3.7의 한국어와 영어 소개, 업데이트 내용, 심사용 테스트 안내를 아래에 정리했다. 다음 버전에서는 바뀐 사용자 흐름과 두 언어의 메뉴 이름을 확인한 후 해당 항목을 갱신한다.
 
 ---
 
@@ -66,23 +65,18 @@ Tabledown은 Windows 트레이에서 실행됩니다. Excel 표를 옮길 때는
 
 ---
 
-## Notes for certification (심사 노트 — Submission > Properties / Notes)
+## 심사용 테스트 안내
 
-> Tabledown is a clipboard utility that watches the system clipboard and converts
-> Google Sheets and web tables into Markdown (and Markdown tables back into a
-> spreadsheet-compatible format). Reading and writing the global clipboard from a
-> background tray process requires full trust (Win32 clipboard APIs); the UWP
-> clipboard API only permits access while the app window has focus, which is
-> incompatible with passive background conversion. No data leaves the device — no
-> network calls, no telemetry.
->
-> How to test: launch the app (a table icon appears in the notification area).
-> Select a range in desktop Excel, choose Copy Markdown from the tray, then paste into
-> Notepad. Check that regular Excel copy and cut preserve formulas. Copy a Markdown table (e.g. `| a | b |` / `| --- | --- |` / `| 1 | 2 |`)
-> and paste into Excel — it splits into cells. To test formula export, select a
-> single range containing formulas in Excel, right-click the tray icon, choose
-> “Copy cell values, formulas, and references as XML,” and paste the resulting XML into Notepad.
-> Right-click the tray icon for the on/off toggle and language menu.
+Partner Center의 **Additional Testing Information → Notes for Certification**에 아래 내용을 입력하고 **Save description**을 선택한다.
+
+```
+Tabledown is a Windows tray utility. It needs full trust to read and write the system clipboard with Win32 APIs while another application has focus. Conversion is local, with no telemetry or network calls. No account is required.
+
+1. Launch Tabledown and locate its table icon in the notification area.
+2. In desktop Microsoft Excel, select a rectangular range with headers and data. Right-click the Tabledown tray icon, choose Copy Markdown, and paste into Notepad. You do not need to press Ctrl+C first. Regular Excel copy and cut should preserve formulas when pasting within Excel.
+3. Select a range containing a formula and choose Copy cell values, formulas, and references as XML in the tray. Paste into Notepad. The XML can include values referenced on other sheets of the same workbook.
+4. To check automatic conversion, copy a table with at least two rows and two columns from a web page and paste into Notepad. The tray menu lets you turn conversion on or off and switch languages.
+```
 
 ## restricted capability 사유 (runFullTrust)
 위 Notes 의 첫 문단을 그대로 사용. `runFullTrust` 는 거절 사유가 아니지만 심사가
