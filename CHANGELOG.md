@@ -9,6 +9,29 @@
 
 ## [0.6.7] (macOS) · [0.3.7] (Windows) - 2026-12-20
 
+### 배포 현황과 공개본 검증
+
+- [macOS 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7)과 [Windows 0.3.7](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.7)을 12월 20일 19시 46분(한국 시각)에 공개했다. 두 태그는 구현과 제품 명세를 포함한 커밋 `a60a64c`을 가리킨다. GitHub Latest는 Mac 버전이다. 두 언어 README와 Windows 안내의 다운로드 링크를 갱신했다.
+- GitHub 공개 파일 8개를 다시 내려받아 모두 배포 전 파일과 SHA-256이 일치하는지 확인했다. [최신 Mac DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg)도 같은 파일이다. 공개 후 다운로드 링크 검사를 포함해 Mac 검사 366개가 모두 통과했다.
+- **Mac App Store**에 0.6.7(빌드 0.6.13)과 한국어·영어 소개, 업데이트 안내를 제출했다. 19시 48분 기준 심사 대기(`WAITING_FOR_REVIEW`)이며 승인 후 자동 공개된다. 한국과 미국의 스토어 공개 버전은 0.6.6이었다. TestFlight는 내부 그룹에서 0.6.13이 테스트 중임을 확인했다.
+- **Microsoft Store**용으로 `LIMOD.Tabledown` 0.3.7.0의 무서명 MSIX를 빌드해 검증했다. 19시 48분 기준 Partner Center에 제출하지 않았다. GitHub의 자체 서명 MSIX는 `Tabledown.Dev` 설치 시험용이다.
+
+| 배포 파일 | SHA-256 |
+| --- | --- |
+| Mac DMG | `4b7dfcbcc443cc55277f62edb7d5134522534e69a2a61e6c769e0e5717a920cb` |
+| Mac 공증 ZIP | `473ab1fee87e66ff94153950ea7b02250a1903213bd990e0373cd3e786b6c7d3` |
+| Mac App Store PKG | `8e526c4ba8b985d4a6705c2fccd4aaff9259abff03a8b55360ac258d722dba23` |
+| Windows 휴대용 ZIP | `3e08d29f2045ef1d757fab5faa49c89092f9f949b8f17f1074d88d33d8d5bdfd` |
+| Windows 설치 시험용 MSIX | `01efca4c4ad3552e2b733b7743f20cb1be272aaad5ada48d9897e7ec1a7a12e8` |
+| Microsoft Store 제출용 MSIX | `865f3fc0e9665f54cff5cd568607efde28d9ce6ec23bc07b6e59448419023b17` |
+
+- Mac 앱과 DMG는 서명·공증과 공증 티켓 첨부를 확인했다. DMG에서 꺼낸 앱과 ZIP을 다시 푼 앱 모두 Gatekeeper 검사를 통과했다. App Store PKG는 서명·샌드박스·Excel 자동화 권한과 Apple 유효성 검사를 통과했다. 세 경로에서 앱 소스 21개가 빌드 커밋과 일치했다.
+- 잠긴 iMac에서 공개 ZIP을 직접 받아 해시·서명·공증 티켓과 Gatekeeper 판정을 확인했다. 임시 경로의 `Tabledown.app/Contents/MacOS/Tabledown` 0.6.7(0.6.13)을 두 번 실행했다. 매번 단축키 3개가 등록되고 클립보드 감시가 시작됐다. 클립보드 변경 번호는 같았다. 설치본은 교체하지 않았으며 이 공개본으로 메뉴와 Excel 붙여넣기를 다시 시험하지 않았다.
+- GitHub Actions [Windows 공개용](https://github.com/yooongZa/tabledown/actions/runs/50614779173)과 [Store용](https://github.com/yooongZa/tabledown/actions/runs/50614781526) 실행에서 각각 297개 검사가 통과했고 20개는 건너뛰었다. 두 실행 모두 MSIX와 해당 휴대용 ZIP의 파일 715개가 일치했다. 패키지에서 추출한 EXE의 실행, 중복 실행 차단, 단축키 3개 등록과 변환 켜기·끄기를 확인했다.
+- Windows 실기기의 비대화형 세션에서 공개 ZIP과 해시가 같은 파일을 풀어 `Tabledown-Windows/Tabledown-Windows.exe`를 실행했다. 첫 검사에서 PowerShell의 복사 상태 설정 오류와 잘라낸 범위의 원래 위치를 잘못 읽는 오류가 있었다. 시험 도구를 고쳐 원래 주소를 직접 확인하고 17건을 모두 다시 실행했다.
+- Excel에서 대기 후 붙여넣기 5회, 즉시 붙여넣기 3회, 잘라내기 5회, 다른 시트·다른 통합문서에 붙여넣기 각 2회 모두 수량을 바꾸면 2,400이 6,000으로 바뀌었다. 새 Excel 프로세스로 저장한 파일 17개를 다시 열어 수식 51개, 코드와 우편번호의 앞자리 0, 잘라낸 자리의 빈칸을 확인했다. 이 세션에서는 단축키 3개가 등록되지 않았다. 로그인한 사용자의 트레이·단축키, MSIX 설치와 Store 업데이트는 미검증이다.
+- 배포 검증 기록은 `outputs/releases/20261220-mac067-win037/`에 보관했다. 아래 실기기 비교는 개발 중 시험한 빌드의 결과다.
+
 ### Excel 수식 보존과 여러 시트 분석 (2026-12-20)
 
 - Mac·Windows에서 Excel 기본 복사와 잘라내기를 식별하면 자동 변환이 클립보드를 다시 쓰지 않는다. 노트용 표는 범위를 선택하고 메뉴바·트레이의 ‘마크다운 복사’를 누른다. 별도 단축키는 추가하지 않았다. Google Sheets와 웹 표의 자동 변환, 일반·수식 XML 단축키는 유지했다.
@@ -35,7 +58,7 @@
 ### 자동 검사와 배포 범위 (2026-12-20)
 
 - Mac에서 기본 실행은 365개 통과, 공개 링크 검사 1개 건너뜀이었다. `TABLEDOWN_TEST_PUBLIC_RELEASE=1`로 다시 실행해 두 언어 안내문의 공개 배포물 링크를 포함한 366개가 모두 통과했다. 전용 클립보드로 실행한 추가 검사 91개가 통과했다. Windows 테스트 165개 중 Mac에서는 133개가 통과하고 32개를 건너뛰었다.
-- Windows에서는 전용 검사 165개, 공통 검사 104개, 속성 검사 28개가 통과했다. Mac·POSIX 환경이나 별도 공개 검사가 필요한 20개는 건너뛰었다. 추가로 Mac용 검사 도구를 Windows에서 실행해 보았으나 AppKit을 읽지 못해 중단됐다. Windows 빌드 워크플로 두 곳에 누락된 Markdown·수식 스킬·Excel 복사 보호 검사를 추가했다. GitHub Actions는 실행하지 않았다.
+- Windows에서는 전용 검사 165개, 공통 검사 104개, 속성 검사 28개가 통과했다. Mac·POSIX 환경이나 별도 공개 검사가 필요한 20개는 건너뛰었다. 추가로 Mac용 검사 도구를 Windows에서 실행해 보았으나 AppKit을 읽지 못해 중단됐다. Windows 빌드 워크플로 두 곳에 누락된 Markdown·수식 스킬·Excel 복사 보호 검사를 추가했다. 이 단계의 수치는 실기기에서 실행한 결과이며, 이후 GitHub Actions 결과는 위에 따로 기록했다.
 - 스킬은 두 플랫폼의 논리값 표기 차이를 구분하지 않고, 실제 값이나 자료형이 다르면 충돌을 보고한다. iMac과 Windows의 XML을 합쳐 538개 셀을 확인했다. 한국어 Windows PowerShell 5.1에서 `>`로 저장할 때 한글이 깨지는 문제를 확인해 `--output`을 추가했다. 새 파일에 직접 저장한 HTML과 JSON은 PowerShell 5.1과 7.7.1에서 바이트까지 일치했다.
 - 두 플랫폼에서 수식 스킬 검사 19개가 모두 통과했다. 이 수치는 위 검사에 포함된다. 설치한 스킬과 ZIP 추출본으로 예제 파일을 분석했다. 브라우저에서 셀 검색·이동, 오류 경로, 계산 중·대기 경고, 고정값과 다른 수식 비교를 확인했다. 화면 너비 320·390·768·1,280픽셀에서 보고서와 예제 목록을 확인했다.
 - Mac 기록은 `outputs/formula-review-20261220.Seq5EDH7/`에, Windows 시험과 후속 확인 기록은 `outputs/windows-formula-20261220.kMU9ryEP/`의 `evidence/`, `crosschecked.json`, `evidence-sha256.json`, `mac-with-download-links.log`에 남겼다. `review/index.html`에서 실제 시험 수식과 캡처를 볼 수 있다. 시험용 앱을 종료하고 Windows 임시 폴더를 정리했다. 위 실기기 기록은 배포 전 시험용 빌드에 해당한다.
