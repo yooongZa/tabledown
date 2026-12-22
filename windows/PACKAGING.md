@@ -21,8 +21,11 @@ Tabledown은 [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L)�
 
 ## 왜 full-trust(mediumIL) 인가
 
-Tabledown 은 백그라운드에서 클립보드를 **상시 감시**하다가 표를 감지하면 클립보드를
-다시 써넣는다. UWP/AppContainer 의 WinRT `Clipboard` API 는 "앱이 포커스를 가졌을
+Tabledown은 백그라운드에서 클립보드를 감시하고, 자동 변환이 켜져 있을 때 지원하는
+표나 Markdown 원문에 변환 형식을 추가한다. 데스크톱 Excel의 기본 복사·잘라내기는
+클립보드를 그대로 둔다. Excel 표를 Markdown으로 내보낼 때는 트레이의 ‘마크다운 복사’를 쓴다.
+본문 없이 복사한 최상위 HTML 표가 하나일 때만 최소 2행·2열 조건을 적용한다.
+최상위 표가 여러 개면 작은 표도 원래 순서대로 변환하고, 하나라도 변환할 수 없으면 원본을 유지한다. UWP/AppContainer 의 WinRT `Clipboard` API 는 "앱이 포커스를 가졌을
 때만 접근 가능" 이라는 제약이 있어 **백그라운드 감시가 불가능**하다. 따라서
 `runFullTrust` capability 를 선언한 full-trust 데스크톱 패키지로만 동작한다.
 (근거: learn.microsoft.com `Clipboard.GetContent`, `desktop-to-uwp-behind-the-scenes`)
@@ -68,10 +71,10 @@ pwsh -File .\build_msix.ps1 -SelfSign
 설치(자체 서명이라 인증서를 먼저 신뢰해야 함). `-SelfSign` 은 개인키가 든
 **`dist\Tabledown-dev.pfx`** 만 만든다(공개 `.cer` 는 안 만듦). `.pfx` 는
 `Import-Certificate`(공개 `.cer` 전용)로는 못 넣으므로 **`Import-PfxCertificate`** 로
-신뢰된 루트에 등록한다:
+로컬 컴퓨터의 신뢰할 수 있는 사용자(Trusted People) 저장소에 등록한다:
 
 ```powershell
-# 관리자 PowerShell — .pfx(개인키 포함)를 신뢰된 루트에 등록
+# 관리자 PowerShell: .pfx(개인키 포함)를 로컬 컴퓨터의 Trusted People 저장소에 등록
 $pw = ConvertTo-SecureString "tabledown" -AsPlainText -Force
 Import-PfxCertificate -FilePath dist\Tabledown-dev.pfx -Password $pw -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 
