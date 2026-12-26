@@ -75,6 +75,8 @@ Codex가 이 스킬을 선택하면 시트 목록과 머리글에서 필요한 �
 
 Codex가 다른 도구를 선택할 수도 있습니다. 이 스킬을 지정하려면 질문 앞에 `$analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`를 붙이세요. Agensi를 연결한 에이전트에서는 [무료 Tabledown Export](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml)를 불러와 사용할 수 있습니다.
 
+Codex CLI에서 다른 도구가 자주 선택되면 `codex -c features.omit_skill_descriptions=false`로 새 세션을 시작해 보세요. [Codex CLI의 기본 설정](https://developers.openai.com/codex/skills/#skill-descriptions-in-codex-cli)에서는 모델이 먼저 스킬 이름과 경로만 봅니다. 이 옵션은 해당 세션에서 다른 스킬의 설명도 함께 보여 줍니다. 모델의 선택은 달라질 수 있습니다.
+
 시트와 범위를 지정하면 해당 범위의 결과만 모델에 전달합니다. 예를 들어 “주문.xlsx의 매출 시트 A1:D5를 Markdown 표로 바꾸고 D5의 수식은 XML로 내보내 줘”라고 요청하세요. Google Sheets는 행을 붙여넣거나 CSV·TSV로 내보내 전달하세요.
 
 스크립트는 에이전트의 실행 환경에서 파일을 엽니다. 모델이 표 전체를 대화에 넣지 않고도 분석할 수 있습니다. 선택한 범위에는 숨긴 셀이 포함되며 XML에는 파일명과 수식이 남습니다. 수식을 다시 계산하지 않으므로 저장값이 오래됐거나 없을 수 있습니다. [스킬 사용 지침](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)과 [지원 범위 및 실행 환경](docs/APP_SPEC.md#ai-에이전트의-excel-분석과-표-변환)을 참고하세요.

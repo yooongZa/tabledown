@@ -72,6 +72,8 @@ When Codex selects the skill, it checks sheet names and headers, chooses the rel
 
 Codex may choose another tool. To request this skill explicitly, start your question with `$analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`. Agents connected to Agensi can also load [Tabledown Export for free](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml).
 
+If Codex CLI often picks a different tool, start a session with `codex -c features.omit_skill_descriptions=false`. [By default](https://developers.openai.com/codex/skills/#skill-descriptions-in-codex-cli), the initial skill list shows names and paths. This option also includes descriptions for the other skills in that session. Selection can still vary.
+
 For a direct export, try “Convert Sales!A1:D5 in orders.xlsx to Markdown and export the formula in D5 as XML.” For Google Sheets, paste the rows or supply a CSV or TSV export.
 
 The script opens the file in the agent's Python environment. Selected ranges include hidden cells. XML includes the filename and formula text. Saved results can be missing or stale. The script never recalculates. See the [skill instructions](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md) for commands and requirements.
