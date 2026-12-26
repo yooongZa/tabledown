@@ -452,6 +452,17 @@ Markdown 에디터도 HTML을 우선할 수 있다. Obsidian 1.13.7에서는 `te
 - Mac에서 처음 선택을 요청할 때만 15초의 응답 제한을 둔다. 자동화 시간 초과(`-1712`)와 권한 거부(`-1743`)는 각각 사용자에게 알린다. 선택 없음이나 참조 일부 누락으로 처리하지 않는다. 권한 응답을 기다리는 동안 새 복사가 들어오면 이전 결과를 쓰지 않는다. Windows에서는 기존 COM 선택 읽기를 유지한다.
 - `tests/test_excel_formula_macos.py`와 `tests/test_macos_properties.py`로 범위 주소와 오류 처리를 확인한다. 실제 Excel에서 참조하는 쪽과 참조받는 쪽을 각각 수식 XML로 복사해 같은 주소의 값·종류가 일치하는지도 대조한다. 단일 내보내기의 값이 두 번 같아도 잘못된 시트에서 읽었을 수 있다.
 
+### Codex용 Excel 분석 스킬의 설치와 검증
+
+[Tabledown Excel 분석](../skills/tabledown-excel-analysis/SKILL.md)은 Codex가 사용자의 질문에 맞는 셀을 고를 때 쓴다. [README의 설치 안내](../README.md#codex-excel)대로 GitHub에서 폴더를 설치한 뒤, 그 안의 `scripts/setup.py`를 Python 3.10 이상으로 실행한다. 기본 Python이나 Codex의 내장 Python에 필요한 패키지가 모두 있다고 가정하지 않는다. 2026년 12월 27일 시험에서 한쪽에는 openpyxl이, 다른 쪽에는 defusedxml이 없었다. 설치된 스킬의 `.venv`를 사용해 이 문제를 해결했다.
+
+1. 저장소에서 `python -m unittest discover -s tests -p 'test_tabledown_export_skill.py' -v`를 실행한다. `NativeSetupTests`는 기존 환경 보호, 설치 중단 후 정리, 재실행 시 패키지 재설치 방지를 검사한다. 패키지 다운로드와 실제 파일 읽기는 별도로 확인한다.
+2. 설치된 `scripts/export.py`와 검증 대상의 해시를 비교한다. 설치한 폴더의 Python으로 `sheets`, `headers`, `markdown`, `xml`을 실행한다. 선택한 셀 주소와 저장값, 저장 결과가 없는 수식, 원본 보존을 확인한다.
+3. 자동 선택 여부는 새 대화에서 검증한다. 기존 스프레드시트 스킬을 켜 두고, 설치된 스킬이 목록에 표시되는지 확인한다. 프로젝트와 분리된 폴더에 시험용 파일 한 개를 두고 파일명과 질문만 전달한다. 설치 시 사용한 문장이나 예상 답을 대화에 넣지 않는다.
+4. 실행 기록에서 스킬 선택, 시트와 머리글 조회, 실제 범위 읽기와 정답을 따로 판정한다. 다른 스킬이 함께 실행될 수 있다. `tabledown-formula-trace`만 실행하거나 직접 파일을 풀어 답한 사례는 `tabledown-excel-analysis` 실행으로 세지 않는다. 비교할 때는 같은 질문과 원본 파일을 사용한다.
+
+별도 수식 추적 스킬과 함께 실행할 때 `export.py`의 `-I` 옵션을 `trace.py`에도 적용하면 같은 폴더의 `graph.py`를 찾지 못한다. 수식 추적 스킬의 실행 예시를 따르거나 전용 Python에서 `-E -s`로 `trace.py`를 실행한다.
+
 ### 별도 수식 분석 스킬의 검증
 
 [수식 추적 스킬](../skills/tabledown-formula-trace/SKILL.md)의 실행 파일은 앱에 포함하지 않는다. `requirements-test.txt`를 설치한 환경에서 `python -m unittest discover -s tests -p 'test_formula_trace_skill.py'`로 원본 불변, 두 수식 XML 형식, 시트 간 조회와 집계, 오류 경로, 수식이 빠진 셀, 한도와 HTML 출력을 확인한다. XML의 수식 소유 셀과 참조값만 있는 셀을 구분한다. 동일 주소의 값이 충돌하면 병합을 중단한다.

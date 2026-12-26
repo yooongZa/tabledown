@@ -1,5 +1,6 @@
 """Exercise the free export skill as an isolated CLI with user-supplied files."""
 import json
+import runpy
 import subprocess
 import sys
 import unittest
@@ -7,12 +8,13 @@ from io import BytesIO
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from openpyxl import Workbook
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skills/tabledown-export/scripts/export.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "skills/tabledown-excel-analysis/scripts/export.py"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 SHEET = "매출 & 정산"
 SELECTION = ("--sheet", SHEET, "--range", "B2:D4")
@@ -47,6 +49,50 @@ def workbook(path):
                                     b"application/vnd.ms-excel.sheet.macroEnabled.main+xml")
             dest.writestr(entry, data)
     return path
+
+
+class NativeSetupTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name) / "분석 도구" / ".venv"
+        self.folder.parent.mkdir()
+        self.prepare = runpy.run_path(str(SCRIPT.with_name("setup.py")))["prepare"]
+
+    def test_unrelated_environment_is_untouched(self):
+        self.folder.mkdir()
+        existing = self.folder / "pyvenv.cfg"
+        existing.write_bytes(b"original")
+        with self.assertRaises(SystemExit), patch("subprocess.run") as run:
+            self.prepare(self.folder)
+        run.assert_not_called()
+        self.assertEqual(list(self.folder.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"original")
+
+    def test_failed_install_can_be_retried_without_touching_siblings(self):
+        sibling = self.folder.parent / "기존 파일"
+        sibling.write_bytes(b"keep")
+        with (
+            patch("venv.create"),
+            patch("subprocess.run", side_effect=OSError("offline")),
+            self.assertRaises(OSError),
+        ):
+            self.prepare(self.folder)
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(sibling.read_bytes(), b"keep")
+
+    def test_repeat_setup_checks_local_python_without_installing_again(self):
+        with patch("venv.create") as create, patch("subprocess.run") as run:
+            python = self.prepare(self.folder)
+            self.assertTrue(python.is_relative_to(self.folder))
+            self.assertEqual(run.call_args_list[0].args[0][:4], [str(python), "-I", "-m", "pip"])
+            python.parent.mkdir()
+            python.touch()
+            run.reset_mock()
+            self.assertEqual(self.prepare(self.folder), python)
+            create.assert_called_once()
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][:3], [str(python), "-I", "-c"])
 
 
 class ExportSkillTests(unittest.TestCase):

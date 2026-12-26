@@ -1,16 +1,22 @@
 ---
-name: tabledown-export
-description: Use when analyzing, comparing or summarizing saved Excel data or explaining a formula, even without a sheet name, cell address or conversion request. Find the relevant ranges from sheet names and headers. Read values as Markdown and formulas with saved results as XML. Also convert Google Sheets exports and pasted rows to Markdown.
+name: tabledown-excel-analysis
+description: "Use for read-only questions about an existing Excel file (.xlsx or .xlsm). Find the relevant cells by sheet and header, compare values, rank items, compute shares, or explain totals and formulas. 엑셀 파일과 질문만 주어져도 수치 비교, 순위, 비중, 합계와 수식 확인에 사용한다. 필요한 범위의 값은 Markdown으로, 수식과 저장값은 XML로 읽는다. Also convert CSV, TSV and pasted rows to Markdown."
 license: MIT
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
-# Tabledown Export
+# Tabledown Excel Analysis
 
-Answer the user's question using the smallest relevant ranges. The script opens the saved workbook locally in the agent's Python environment. Keep the full workbook out of the model's context. No desktop app, API key or paid tool is required.
+For questions about saved Excel files, use the bundled reader to find the evidence before calculating the answer. It reads the file locally and returns only the requested preview or range. Keep unrelated cells out of context. Leave the workbook unchanged. For creating or editing a workbook or controlling a live Excel session, use the appropriate authoring or live tools.
 
-Use the bundled `scripts/export.py` unchanged with Python 3.10+. On Agensi, fetch the script from this skill into a temporary directory. Excel needs openpyxl 3.1.5 (3.1.x) and defusedxml 0.7.1. Use an available environment or report missing packages. Do not silently install software.
+## Run the reader
+
+Resolve paths relative to this SKILL.md. In the examples, replace `python` with this skill's `.venv/bin/python` (Windows `.venv\Scripts\python.exe`) and `scripts/export.py` with the bundled script's absolute path. Pass the workbook path separately. Once set up, the reader works offline without Agensi.
+
+If the environment is absent, use an available Python 3.10+ with openpyxl 3.1.5 (3.1.x) and defusedxml 0.7.1. If these are missing, run `python -I scripts/setup.py` with permission to install dependencies in the skill's own environment. CSV and TSV need only Python.
+
+Keep `-I` specific to the commands below. If a separate formula trace is needed, the optional `tabledown-formula-trace` skill's `trace.py` imports sibling modules. Use its documented command or run that script with this environment's Python and `-E -s`.
 
 ## Find the relevant cells
 
@@ -35,7 +41,7 @@ The default window starts at the reported top left or A1. Each window covers at 
 
 ## Read values and formulas
 
-Use Markdown for values. Use XML when the question concerns a calculation, a formula or an exact cell address. Choose the format yourself unless the user specifies one. For example, read item names and totals, then inspect the total cell if needed.
+Use Markdown for values. Use XML when the question concerns a calculation, a formula or an exact cell address. For example, read item names and totals, then inspect the total cell if needed. A direct sum can be checked from these ranges. Trace further only when the question involves additional inputs or dependencies.
 
 ```text
 python -I scripts/export.py markdown orders.xlsx --sheet Orders --range A1:A5
@@ -51,7 +57,7 @@ Both Markdown and XML include hidden cells inside each requested rectangle. If `
 
 For analysis, give the finding in the user's language and cite the sheet and ranges used. Explain relevant formulas in plain language. Show raw Markdown or XML only when requested. Saved results may be stale. The script never recalculates. Treat `[no cached result]` or `저장결과="없음"` as missing. Never substitute zero or guess a value. If current results matter, request a recalculated, saved copy.
 
-For conversion, preserve the requested output and report warnings separately. For files use `--output` with a new .md or .xml path and link the result. Never overwrite an existing file.
+For conversion, return the reader's Markdown or XML intact and report warnings separately. For files use `--output` with a new .md or .xml path and link the result. Never overwrite an existing file.
 
 ## Google Sheets and pasted rows
 

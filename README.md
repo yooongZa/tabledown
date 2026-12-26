@@ -8,6 +8,8 @@
 
 한국어 · [English](README.en.md)
 
+[Codex용 Excel 분석 스킬 설치](#codex-excel)
+
 [제품 명세](docs/APP_SPEC.md)에서 제품 컨셉, 사용자 흐름과 구현 조건을 확인할 수 있습니다. 8월과 9월의 Word 사양서는 당시 버전의 검토 기록입니다.
 
 ## 다운로드
@@ -50,13 +52,24 @@ Mac의 **수식 포함 XML 변환 복사**는 반복 참조를 공통 목록으�
 
 XML 복사는 최대 **10,000셀**, 셀 값 합계 **5,000,000자**, 출력 **10MB**까지 지원합니다. 수식 XML은 Excel의 현재 값을 읽으며 재계산하지 않습니다. 표시 서식·병합 구조가 필요하면 일반 XML을 사용하세요. 지원하지 않거나 읽지 못한 참조는 결과에 ‘일부’로 표시합니다.
 
-### AI로 Excel 파일 분석
+<a id="codex-excel"></a>
 
-[Agensi의 무료 Tabledown 스킬](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml)에 저장한 Excel 파일을 지정하고 “작년보다 매출이 가장 많이 늘어난 품목은 뭐야? 올해 합계는 어떻게 계산했어?”라고 물어보세요. 시트명과 셀 주소를 몰라도 됩니다. AI가 시트 목록과 관련 시트의 머리글을 살펴본 뒤, 필요한 값은 Markdown 표로 읽고 합계 셀의 수식과 저장값은 XML로 확인합니다. 답변에서 근거가 된 시트와 범위를 확인할 수 있습니다.
+### Codex용 Excel 분석 스킬 설치
+
+Codex에 아래 문장을 한 번 보내세요. Python 3.10 이상이 필요합니다. 설치할 때 스킬 폴더 안에 전용 Python 환경을 만듭니다. 데스크톱 앱과 Agensi 계정은 필요 없습니다.
+
+```text
+$skill-installer 스킬로 아래 주소의 스킬을 설치하고, 설치된 폴더의 scripts/setup.py를 Python 3.10 이상으로 실행해 줘.
+https://github.com/yooongZa/tabledown/tree/main/skills/tabledown-excel-analysis
+```
+
+새 대화에 `.xlsx`나 `.xlsm` 파일을 첨부하고 “작년보다 매출이 가장 많이 늘어난 품목은 뭐야? 올해 합계는 어떻게 계산했어?”라고 물어보세요. Codex가 스킬을 선택하면 시트 목록과 머리글에서 필요한 범위를 찾습니다. 값은 Markdown 표로 읽고 합계 셀의 수식과 저장값은 XML로 확인합니다. 답변에서 근거가 된 시트와 범위를 확인할 수 있습니다.
+
+Codex가 다른 도구를 선택할 수도 있습니다. 이 스킬을 지정하려면 질문 앞에 `$tabledown-excel-analysis`를 붙이세요. Agensi를 연결한 에이전트에서는 [무료 Tabledown Export](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml)를 불러와 사용할 수 있습니다.
 
 시트와 범위를 지정하면 해당 범위의 결과만 모델에 전달합니다. 예를 들어 “주문.xlsx의 매출 시트 A1:D5를 Markdown 표로 바꾸고 D5의 수식은 XML로 내보내 줘”라고 요청하세요. Google Sheets는 행을 붙여넣거나 CSV·TSV로 내보내 전달하세요.
 
-스크립트는 에이전트의 실행 환경에서 파일을 엽니다. 모델이 표 전체를 대화에 넣지 않고도 분석할 수 있습니다. 선택한 범위에는 숨긴 셀이 포함되며 XML에는 파일명과 수식이 남습니다. 수식을 다시 계산하지 않으므로 저장값이 오래됐거나 없을 수 있습니다. [스킬 사용 지침](skills/tabledown-export/SKILL.md)과 [지원 범위 및 실행 환경](docs/APP_SPEC.md#ai-에이전트의-excel-분석과-표-변환)을 참고하세요.
+스크립트는 에이전트의 실행 환경에서 파일을 엽니다. 모델이 표 전체를 대화에 넣지 않고도 분석할 수 있습니다. 선택한 범위에는 숨긴 셀이 포함되며 XML에는 파일명과 수식이 남습니다. 수식을 다시 계산하지 않으므로 저장값이 오래됐거나 없을 수 있습니다. [스킬 사용 지침](skills/tabledown-excel-analysis/SKILL.md)과 [지원 범위 및 실행 환경](docs/APP_SPEC.md#ai-에이전트의-excel-분석과-표-변환)을 참고하세요.
 
 ### 여러 시트의 계산 근거 추적
 

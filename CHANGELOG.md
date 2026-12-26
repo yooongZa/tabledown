@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+## Tabledown Excel 분석 1.2.0 · Codex 직접 설치 (2026-12-27)
+
+- [GitHub의 스킬 폴더](skills/tabledown-excel-analysis/SKILL.md)를 Codex에 직접 설치할 수 있게 했다. 설치 방법은 [한국어](README.md#codex-excel)와 [영어](README.en.md#codex-excel)로 안내한다. 모델은 파일과 질문을 보고 이 스킬을 선택할 수 있다. 특정 실행이 필요하면 `$tabledown-excel-analysis`를 지정한다.
+- Codex용 폴더 이름을 `tabledown-export`에서 `tabledown-excel-analysis`로 바꿨다. `scripts/setup.py`가 설치된 스킬의 전용 Python 환경을 준비한다. Agensi 1.1.0의 공개 상태와 데스크톱 앱은 그대로 유지했다. Agensi에서 직접 불러온 1.1.0과 Codex용 1.2.0의 `scripts/export.py`는 바이트 단위로 일치한다.
+- Python 3.10~3.14에서 한글과 공백이 있는 경로에 설치하고 스킬 검사 22개를 각각 통과했다. macOS에서 공개 다운로드 검사 포함 388개와 공통 변환 검사 60개를 통과했다. macOS에서 실행한 Windows용 검사 165개 중 133개가 통과했고 32개는 건너뛰었다. Windows 실기기 설치는 확인하지 않았다.
+- 배포 전 Codex에서 자동 선택을 시험했다. Agensi만 연결한 상태에서 기존 질문 4건의 자동 호출은 0건이었다. 같은 네 질문으로 GitHub의 기존 `tabledown-export`를 직접 설치해 시험했을 때는 1건이었다. 새 이름의 후보는 기존 4건 모두 시트와 머리글을 조회하고 범위를 읽었다. 추가한 재고 계산과 수식 결과 저장 여부 질문에서는 다른 도구를 사용했다. 한 모델에서 질문별로 한 번씩 시험한 결과다.
+- 다른 수식 추적 도구를 함께 실행할 때 `-I`를 그대로 적용하면 같은 폴더의 모듈을 찾지 못한 사례가 있었다. 전용 Python으로 `trace.py`를 `-E -s`와 함께 실행해 확인하고 스킬 지침에 반영했다.
+
 ## Tabledown Export 1.1.0 · Excel 분석 범위 선택 (2026-12-26)
 
 - 질문과 저장한 Excel 파일만 전달해도 AI가 `sheets`로 표시된 시트를 살펴보고 `headers`로 머리글 후보를 확인한다. 필요한 값은 Markdown으로, 계산식과 저장값은 XML로 읽고 답변에 근거 범위를 밝힌다. 시트와 범위를 지정한 요청은 탐색을 생략한다. 데스크톱 앱과 별도 수식 추적 스킬은 그대로 유지했다.
@@ -18,7 +26,7 @@
 ## Tabledown Export 1.0.0 · 무료 에이전트 스킬 (2026-12-26)
 
 - 2026년 12월 26일 ‘Tabledown — Excel to Markdown and Formula XML’을 무료로 제출했다. 유료 도구는 연결하지 않았다. 한국 시각 20시 43분에 [Agensi 판매자 화면](https://www.agensi.io/dashboard#my-skills)에서 심사 대기를 확인했고 23시 15분에 1.0.0 무료 공개를 확인했다. 제출한 `tabledown-export-1.0.0.zip`의 SHA-256은 `4cd2c85b85ba98b61dd8d3bcaf35e936b20b3a0c50d2e1d75dea40350236396b`이다.
-- [Tabledown Export](skills/tabledown-export/SKILL.md)가 Excel 저장본과 Google Sheets에서 내보낸 CSV·TSV, 대화에 붙여넣은 표를 Markdown으로 변환한다. Excel 시트와 범위를 지정하면 수식과 저장값을 셀별 XML로 내보낸다. 저장 결과가 없는 수식은 따로 표시한다. 데스크톱 앱과 기존 수식 추적 스킬은 변경하지 않았다.
+- [Tabledown Export](https://github.com/yooongZa/tabledown/blob/12b2da349434867f1fb568c7283ce04d48293580/skills/tabledown-export/SKILL.md)가 Excel 저장본과 Google Sheets에서 내보낸 CSV·TSV, 대화에 붙여넣은 표를 Markdown으로 변환한다. Excel 시트와 범위를 지정하면 수식과 저장값을 셀별 XML로 내보낸다. 저장 결과가 없는 수식은 따로 표시한다. 데스크톱 앱과 기존 수식 추적 스킬은 변경하지 않았다.
 - macOS에서 새 스킬 9개, Markdown 왕복 18개, 공통 변환 60개, 기존 수식 추적 19개 검사를 통과했다. ZIP에서 꺼낸 스크립트만으로 주문표의 줄바꿈·빈칸·세로줄과 D5 수식의 저장값 73을 확인했다. 원본과 기존 출력은 유지됐고 선택 밖의 메모는 출력되지 않았다. Windows 실행과 Agensi에서의 실제 호출은 확인하지 않았다.
 
 ## [0.6.7] (macOS) · [0.3.7] (Windows) - 2026-12-20
