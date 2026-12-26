@@ -464,6 +464,10 @@ Markdown 에디터도 HTML을 우선할 수 있다. Obsidian 1.13.7에서는 `te
 4. 실행 기록에서 스킬 선택, 시트와 머리글 조회, 실제 범위 읽기와 정답을 따로 판정한다. 다른 스킬이 함께 실행될 수 있다. `tabledown-formula-trace`만 실행하거나 직접 파일을 풀어 답한 사례는 `analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown` 실행으로 세지 않는다. 비교할 때는 같은 질문과 원본 파일을 사용한다.
 5. 재고 부족분과 수식의 저장 여부는 같은 질문을 새 대화에서 반복한다. 재고와 기준값이 떨어진 열에 있을 때 중간 열의 메모가 출력됐는지 확인한다. 수식의 경우 저장된 0과 저장값이 없는 셀을 구분한다. 스킬이 읽은 범위와 모델이 추가로 실행한 검사 결과를 따로 기록한다.
 
+일반 탭 구분 텍스트를 CSV의 따옴표 규칙으로 읽으면 서로 다른 행의 따옴표가 한 필드의 양끝으로 처리될 수 있다. `test_pasted_quotes_cannot_merge_rows_or_shift_a_selection`으로 행 번호를 확인하고, 파일의 따옴표 처리는 `test_tsv_file_supports_spreadsheet_quoting_and_explicit_literal_text`로 따로 확인한다. 범위 검사는 열을 자르기 전의 너비를 쓴다. 필요한 너비를 확인하고 마지막 요청 행을 읽었으면 뒤의 레코드는 읽지 않는다. 짧은 행만 골랐다면 표 너비를 확인하려고 뒤쪽 레코드까지 살펴볼 수 있다.
+
+Markdown 셀의 양끝 공백은 `markdown_table_to_rows`가 칸을 나눈 뒤 패딩을 지울 때 사라진다. `test_markdown_roundtrip_preserves_significant_whitespace`로 원래 셀과 다시 읽은 값을 비교한다. 제어문자 거부, 선택 밖의 데이터 보호, 실패 시 파일이 생기지 않는지도 검사한다. Agensi에 새 버전을 공개한 뒤에는 `get_skill`로 문서와 실행 파일의 모든 조각을 다시 받아 제출 파일과 SHA-256을 비교하고 같은 입력으로 재검사한다.
+
 별도 수식 추적 스킬과 함께 실행할 때 `export.py`의 `-I` 옵션을 `trace.py`에도 적용하면 같은 폴더의 `graph.py`를 찾지 못한다. 수식 추적 스킬의 실행 예시를 따르거나 전용 Python에서 `-E -s`로 `trace.py`를 실행한다.
 
 ### 별도 수식 분석 스킬의 검증

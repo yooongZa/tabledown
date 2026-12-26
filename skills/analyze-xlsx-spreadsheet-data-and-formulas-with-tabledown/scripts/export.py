@@ -106,7 +106,7 @@ def read_input(source):
     return data
 
 
-def delimited(raw, delimiter, area):
+def delimited(raw, dialect, area):
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -114,25 +114,32 @@ def delimited(raw, delimiter, area):
     if "\x00" in text:
         raise ExportError("Unexpected NUL in text input. Use UTF-8 CSV or TSV.")
     csv.field_size_limit(MAX_CHARS)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
+    # A quote in pasted tab-separated text must never consume the next row.
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True,
+                        delimiter="," if dialect == "csv" else "\t",
+                        quotechar=None if dialect == "tsv" else '"')
     rows, width = [], 0
     for index, line in enumerate(reader, 1):
-        if area is not None:
-            if index < area.top:
-                continue
-            line = line[area.left - 1:area.right]
-        rows.append(line)
+        # Measure records before slicing. A short row can still have an empty
+        # cell in a column established by a different record.
         width = max(width, len(line))
-        if len(rows) * max(1, width) > MAX_CELLS:
-            raise ExportError("Select at most 10,000 cells.")
-        if area is not None and index == area.bottom:
-            break
-    if area and len(rows) != area.height:
-        raise ExportError("The requested rows extend beyond the input.")
+        if area:
+            if area.top <= index <= area.bottom:
+                rows.append(line[area.left - 1:area.right])
+            if index >= area.bottom and width >= area.right:
+                break
+        else:
+            rows.append(line)
+            if len(rows) * max(1, width) > MAX_CELLS:
+                raise ExportError("Select at most 10,000 cells.")
+    if area:
+        if len(rows) != area.height:
+            raise ExportError("The requested rows extend beyond the input.")
+        if area.right > width:
+            raise ExportError("The requested columns extend beyond the input.")
+        width = area.width
     if not width:
         raise ExportError("No columns found in the selected input.")
-    # Short rows and trailing delimiters are significant in a rectangular export.
-    width = area.width if area else width
     return [[Cell(v, "text") for v in row] + [Cell()] * (width - len(row)) for row in rows]
 
 
@@ -316,10 +323,19 @@ def excel(raw, args, area):
 
 
 def markdown(rows, no_header):
+    def whitespace(match):
+        run = match.group()
+        # HTML decodes these numeric references as nothing or as an ellipsis.
+        if run[0] in "\v\x1c\x1d\x1e\x1f\x85":
+            raise ExportError(f"Replace U+{ord(run[0]):04X} with a space or line break before Markdown export.")
+        return f"&#{ord(run[0])};" * len(run)
+
     def escape(cell):
         value = NO_CACHE if cell.missing else cell.value or ""
         value = value.replace("\r\n", "\n").replace("\r", "\n")
         text = html.escape(value, quote=False)
+        # Protect data from Markdown's padding trim, including each side of a break.
+        text = re.sub(r"(?m)^ +| {2,}| $|[^\S \n]", whitespace, text)
         return re.sub(r"([\\`*_\[\]|~])", r"\\\1", text).replace("\n", "<br>")
 
     width = len(rows[0])
@@ -386,8 +402,8 @@ def convert(args):
     else:
         if args.format == "xml" or args.sheet or (args.input != "-" and ext not in (".csv", ".tsv")):
             raise ExportError("Use .xlsx or .xlsm, or Markdown from .csv, .tsv or stdin (-).")
-        dialect = args.delimiter or ("csv" if ext == ".csv" else "tsv")
-        rows = delimited(read_input(args.input), "," if dialect == "csv" else "\t", area)
+        dialect = args.delimiter or {".csv": "csv", ".tsv": "quoted-tsv"}.get(ext, "tsv")
+        rows = delimited(read_input(args.input), dialect, area)
         if sum(len(c.value or "") for row in rows for c in row) > MAX_CHARS:
             raise ExportError("Selection exceeds 5 million characters.")
     return markdown(rows, args.no_header)
@@ -398,10 +414,11 @@ def main():
     parser.add_argument("format", choices=("sheets", "headers", "markdown", "xml"))
     parser.add_argument("input", help="Workbook, UTF-8 CSV/TSV, or - for pasted text")
     parser.add_argument("--sheet", help="Exact worksheet name")
-    parser.add_argument("--range", help="A1 rectangle, required for Excel export, optional for headers")
+    parser.add_argument("--range", help="A1 rectangle within the table, required for Excel export")
     parser.add_argument("--page", type=int, help="Worksheet list page, starting at 1")
     parser.add_argument("--no-header", action="store_true", help="Add numbered column names")
-    parser.add_argument("--delimiter", choices=("csv", "tsv"), help="Default for stdin is tsv")
+    parser.add_argument("--delimiter", choices=("csv", "tsv", "quoted-tsv"),
+                        help="tsv preserves literal quotes (stdin default). CSV and TSV files use quoting by default.")
     parser.add_argument("--output", type=Path, help="New .md or .xml file, otherwise stdout")
     args = parser.parse_args()
     try:

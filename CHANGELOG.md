@@ -7,6 +7,15 @@
 
 ## [Unreleased]
 
+## Tabledown Export 1.1.1 · Codex용 Excel 분석 1.3.1 (2026-12-27)
+
+- [Agensi 공개본](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml) 1.1.0과 [Codex 설치본](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md) 1.3.0에서 같은 결함을 재현하고 두 스킬의 변환 코드를 함께 수정했다. 데스크톱 앱과 수식 XML 형식은 변경하지 않았다.
+- 탭으로 나눈 표를 붙여넣을 때 셀 양끝의 큰따옴표가 사라지거나 서로 다른 행이 한 셀로 합쳐지던 문제를 고쳤다. 따옴표로 여러 줄을 감싼 TSV를 표준입력으로 보내면 `--delimiter quoted-tsv`를 쓴다. CSV와 TSV 파일은 기존 따옴표 규칙을 유지한다.
+- CSV와 TSV의 범위는 열을 자르기 전의 표 너비로 검사한다. 표 밖의 열을 요청하면 빈 열을 만들지 않고 오류를 알린다. 짧은 행의 빈칸과 마지막 구분자 뒤의 빈 셀은 보존한다.
+- Markdown에서 각 줄 양끝의 공백, 연속 공백과 탭이 다시 읽을 때 유지되도록 숫자 문자 참조를 쓴다. 독립 검토에서 발견한 공백 제어문자 6종은 복원할 때 사라지거나 다른 글자가 되므로 선택한 셀에 있을 때만 문자 코드를 표시하고 출력을 중단한다.
+- Python 3.10~3.14에서 스킬 검사 33개를 각각 통과했다. macOS 전체 검사 399개와 공통 변환 검사 60개를 통과했다. macOS에서 Windows용 검사 133개를 통과하고 32개를 건너뛰었다. Windows 실기기는 확인하지 않았다.
+- 한국 시각 08시 01분에 Agensi에 두 파일을 제출하고 무료 공개와 보안 검사 승인을 확인했다. `get_skill`로 다시 받은 문서와 실행 파일의 SHA-256이 각각 제출본과 일치했다. 공개본의 변환 검사 30개와 명령 98건을 확인했다. 명령 검사에는 임의 범위 72건, 오류 처리 10건, 기존 통합문서 2개의 합계 수식과 저장값 확인이 포함된다. Markdown은 Tabledown과 로컬 cmark-gfm, markdown-it-py로 다시 읽어 셀 값을 대조했다.
+
 ## Tabledown Excel 분석 1.3.0 · Codex 자동 선택 (2026-12-27)
 
 - [Codex용 스킬](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)의 이름과 설치 폴더를 `analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`으로 바꿨다. [설치 안내](README.md#codex-excel)에 이전 버전 사용자를 위한 절차와 재고·수식 질문 예시를 추가했다. Agensi 1.1.0과 같은 `scripts/export.py`를 사용한다.

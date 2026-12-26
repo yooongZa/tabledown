@@ -63,7 +63,10 @@ $skill-installer 스킬로 아래 주소의 스킬을 설치하고, 설치된 �
 https://github.com/yooongZa/tabledown/tree/main/skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown
 ```
 
-버전 1.2.0을 설치했다면 위 주소로 새 스킬을 설치하세요. 이전 스킬은 `tabledown-excel-analysis`라는 이름으로 남습니다. 새 스킬만 쓰려면 설치를 확인한 뒤 Codex에서 이전 스킬을 끄세요.
+이미 설치했다면 버전에 따라 업데이트하세요.
+
+- 1.3.0은 폴더 이름이 그대로입니다. Codex에 “위 주소의 1.3.1과 설치본을 비교하고, 직접 수정한 부분과 `.venv`는 보존하면서 `SKILL.md`와 `scripts/export.py`를 업데이트해 줘”라고 요청하세요.
+- 1.2.0은 위 주소로 새 스킬을 설치하세요. 이전 스킬은 `tabledown-excel-analysis`라는 이름으로 남습니다. 새 스킬만 쓰려면 설치를 확인한 뒤 Codex에서 이전 스킬을 끄세요.
 
 새 대화에 `.xlsx`나 `.xlsm` 파일을 첨부하고 궁금한 내용을 물어보세요.
 
@@ -78,6 +81,8 @@ Codex가 다른 도구를 선택할 수도 있습니다. 이 스킬을 지정하
 Codex CLI에서 다른 도구가 자주 선택되면 `codex -c features.omit_skill_descriptions=false`로 새 세션을 시작해 보세요. [Codex CLI의 기본 설정](https://developers.openai.com/codex/skills/#skill-descriptions-in-codex-cli)에서는 모델이 먼저 스킬 이름과 경로만 봅니다. 이 옵션은 해당 세션에서 다른 스킬의 설명도 함께 보여 줍니다. 모델의 선택은 달라질 수 있습니다.
 
 시트와 범위를 지정하면 해당 범위의 결과만 모델에 전달합니다. 예를 들어 “주문.xlsx의 매출 시트 A1:D5를 Markdown 표로 바꾸고 D5의 수식은 XML로 내보내 줘”라고 요청하세요. Google Sheets는 행을 붙여넣거나 CSV·TSV로 내보내 전달하세요.
+
+탭으로 나눈 표를 대화에 붙여넣으면 따옴표와 행 구분을 그대로 유지합니다. 따옴표 안의 줄바꿈이 한 셀에 속한다면 “따옴표로 묶은 여러 줄을 한 셀로 읽어 줘”라고 알려 주세요. Markdown에 보이는 `&#32;`는 셀의 공백을 보존하는 표시입니다.
 
 스크립트는 에이전트의 실행 환경에서 파일을 엽니다. 모델이 표 전체를 대화에 넣지 않고도 분석할 수 있습니다. 선택한 범위에는 숨긴 셀이 포함되며 XML에는 파일명과 수식이 남습니다. 수식을 다시 계산하지 않으므로 저장값이 오래됐거나 없을 수 있습니다. [스킬 사용 지침](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)과 [지원 범위 및 실행 환경](docs/APP_SPEC.md#ai-에이전트의-excel-분석과-표-변환)을 참고하세요.
 

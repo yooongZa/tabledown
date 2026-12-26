@@ -60,7 +60,10 @@ Send this message to Codex once. Setup requires Python 3.10 or later and creates
 Use $skill-installer to install https://github.com/yooongZa/tabledown/tree/main/skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown and run scripts/setup.py in the installed folder with Python 3.10 or later.
 ```
 
-If you installed version 1.2.0, use the new URL above. The previous skill remains installed as `tabledown-excel-analysis`. To keep only the new skill active, verify the installation and disable the previous skill in Codex.
+For an existing installation, check your version first.
+
+- Version 1.3.0 uses the same folder. Ask Codex to compare the installed files with version 1.3.1 at the URL above and update `SKILL.md` and `scripts/export.py` while preserving local edits and `.venv`.
+- For version 1.2.0, install the new skill from the URL above. The previous skill remains installed as `tabledown-excel-analysis`. To keep only the new skill active, verify the installation and disable the previous skill in Codex.
 
 In a new conversation, attach an `.xlsx` or `.xlsm` file and ask a question.
 
@@ -75,6 +78,8 @@ Codex may choose another tool. To request this skill explicitly, start your ques
 If Codex CLI often picks a different tool, start a session with `codex -c features.omit_skill_descriptions=false`. [By default](https://developers.openai.com/codex/skills/#skill-descriptions-in-codex-cli), the initial skill list shows names and paths. This option also includes descriptions for the other skills in that session. Selection can still vary.
 
 For a direct export, try “Convert Sales!A1:D5 in orders.xlsx to Markdown and export the formula in D5 as XML.” For Google Sheets, paste the rows or supply a CSV or TSV export.
+
+Pasted tab-separated text keeps literal quotes and row breaks. If a quoted field spans several lines, tell the agent to treat those lines as one cell. In exported Markdown, `&#32;` preserves spaces that a table parser might trim.
 
 The script opens the file in the agent's Python environment. Selected ranges include hidden cells. XML includes the filename and formula text. Saved results can be missing or stale. The script never recalculates. See the [skill instructions](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md) for commands and requirements.
 

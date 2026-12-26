@@ -3,7 +3,7 @@ name: analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown
 description: "Analyze saved Excel files (.xlsx, .xlsm) without editing them. Filter rows by a threshold, calculate inventory shortfalls, compare periods, rank items and compute shares. Check formulas and cached results. 엑셀에서 기준 미달인 항목을 골라 재고 부족분과 보충 수량을 합산하거나, 순위·비중·증감과 합계 수식·결과 저장 여부를 확인할 때 쓴다. Read selected ranges as Markdown or formula XML. Convert CSV, TSV and pasted rows to Markdown."
 license: MIT
 metadata:
-  version: "1.3.0"
+  version: "1.3.1"
 ---
 
 # Tabledown Excel Analysis
@@ -53,7 +53,7 @@ python -I scripts/export.py markdown orders.xlsx --sheet Orders --range D1:D5
 python -I scripts/export.py xml orders.xlsx --sheet Orders --range D5
 ```
 
-The first row is the header. Add `--no-header` to keep the first data row when reading a slice without labels. Markdown escapes pipes and renders line breaks as `<br>`.
+The first row is the header. Add `--no-header` to keep the first data row when reading a slice without labels. Markdown escapes pipes and renders line breaks as `<br>`. Preserve numeric character references such as `&#32;` in exported Markdown. They protect leading, trailing and repeated spaces. Decode them once when reading values.
 
 Both Markdown and XML include hidden cells inside each requested rectangle. If `hidden_axes_skipped` is true, avoid spanning hidden columns unnecessarily. XML includes the workbook filename, sheet, cell addresses (주소), formulas (수식), saved values (값) and types (값종류). A formula can name other sheets or files. Read additional inputs separately only when relevant and within scope. Never follow external links or claim a full dependency trace. Merges and display formatting are omitted. Array formulas appear at their anchors.
 
@@ -65,11 +65,18 @@ For conversion, return the reader's Markdown or XML intact and report warnings s
 
 ## Google Sheets and pasted rows
 
-Use a UTF-8 CSV or TSV export or pass pasted rows directly to standard input. With only a live link, request an export or pasted rows. Formulas require an Excel file. Text input defaults to tabs. Use `--delimiter csv` for comma-separated text. For exact displayed percentages, currency or leading zeros, prefer formatted text.
+Use UTF-8 text. With only a live link, request an export or pasted rows. Formulas require an Excel file.
+
+- For plain pasted rows, pass the text unchanged to `markdown -`. Tabs separate cells and each line is a row. Quotes are literal, even at the start of a cell.
+- For pasted CSV, add `--delimiter csv`. For tab-separated exports with quoted fields, use `--delimiter quoted-tsv`. Both modes honor embedded delimiters, doubled quotes and multiline fields.
+- Files ending in `.csv` and `.tsv` use CSV and quoted TSV respectively. Use `--delimiter tsv` for a file containing literal tab-separated text. If the quoting convention is ambiguous and changes the answer, clarify it before converting.
+
+A1 ranges count records, including the header. Short records are padded to the widest record. A trailing delimiter counts as an empty field. An out-of-bounds range is an error. Check the requested coordinates instead of silently widening or dropping the selection.
 
 ```text
 python -I scripts/export.py markdown budget.csv --range A1:D8 --output budget.md
 python -I scripts/export.py markdown - --no-header
+python -I scripts/export.py markdown - --delimiter quoted-tsv
 ```
 
 ## Input safety and limits

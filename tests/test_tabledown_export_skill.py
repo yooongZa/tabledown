@@ -14,6 +14,8 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook
 
+from tablemark.converter.md_to_tsv import markdown_table_to_rows
+
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/scripts/export.py"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 SHEET = "매출 & 정산"
@@ -355,6 +357,95 @@ class ExportSkillTests(unittest.TestCase):
                 self.assertEqual(out.splitlines(), [
                     "| Column 1 | Column 2 |", "| --- | --- |", "| 012 | 한글 |", "| 003 | 둘 |",
                 ])
+
+    def test_pasted_tab_cells_treat_quotes_as_text(self):
+        text = '품명\t메모\t코드\r\n"원문"\t""\t"AB"CD\r\n""둘""\t"끝\t\r\n'
+        for options in ((), ("--delimiter", "tsv")):
+            with self.subTest(options=options):
+                out, err = self.run_cli("markdown", "-", *options, stdin=text.encode())
+                self.assertEqual(err, "")
+                self.assertEqual(markdown_table_to_rows(out), [
+                    ["품명", "메모", "코드"], ['"원문"', '""', '"AB"CD'], ['""둘""', '"끝', ""],
+                ])
+
+    def test_pasted_quotes_cannot_merge_rows_or_shift_a_selection(self):
+        text = f'품명\t메모\n"첫째\t{PRIVATE}\n둘째"\tB\n셋째\tC\n'.encode()
+        out, _ = self.run_cli("markdown", "-", "--range", "A3:B4", "--no-header", stdin=text)
+        self.assertEqual(markdown_table_to_rows(out)[1:], [['둘째"', 'B'], ['셋째', 'C']])
+        out, _ = self.run_cli("markdown", "-", stdin=text.replace(PRIVATE.encode(), b"A"))
+        self.assertEqual(markdown_table_to_rows(out)[1:3], [['"첫째', 'A'], ['둘째"', 'B']])
+
+    def test_quoted_records_keep_delimiters_newlines_and_escaped_quotes(self):
+        for mode, sep in (("csv", ","), ("quoted-tsv", "\t")):
+            with self.subTest(mode=mode):
+                raw = f'a{sep}b\r\n"x{sep}y"{sep}"line\r\n""two"""\r\nz{sep}3\r\n'.encode()
+                out, _ = self.run_cli("markdown", "-", "--delimiter", mode, "--range", "A2:B3",
+                                      "--no-header", stdin=raw)
+                self.assertEqual(markdown_table_to_rows(out)[1:], [[f"x{sep}y", 'line\n"two"'], ["z", "3"]])
+                self.run_cli("markdown", "-", "--delimiter", mode, stdin=b'"unclosed', fail=True)
+
+    def test_tsv_file_supports_spreadsheet_quoting_and_explicit_literal_text(self):
+        source = self.root / "export.tsv"
+        source.write_bytes(b'id\ttext\n1\t"first\tline\nsecond"\n')
+        out, _ = self.run_cli("markdown", source)
+        self.assertEqual(markdown_table_to_rows(out), [["id", "text"], ["1", "first\tline\nsecond"]])
+        source.write_bytes(b'id\ttext\n1\t"keep"\n')
+        out, _ = self.run_cli("markdown", source, "--delimiter", "tsv")
+        self.assertEqual(markdown_table_to_rows(out)[1], ["1", '"keep"'])
+
+    def test_text_ranges_reject_nonexistent_columns_without_partial_output(self):
+        for kind, sep in (("csv", ","), ("tsv", "\t")):
+            source = self.root / f"items.{kind}"
+            source.write_text(f"item{sep}count\n{PRIVATE}{sep}1\n", encoding="utf-8")
+            for address in ("A1:C2", "B1:D1", "C2", "A2:B3"):
+                with self.subTest(kind=kind, address=address):
+                    self.run_cli("markdown", source, "--range", address, "--output", "bad.md", fail=True)
+            self.run_cli("markdown", "-", "--delimiter", kind, "--range", "B1:C2",
+                         stdin=source.read_bytes(), fail=True)
+
+    def test_ragged_records_and_explicit_empty_columns_stay_rectangular(self):
+        source = self.root / "sparse.csv"
+        source.write_bytes(f'item,count,notes\n{PRIVATE}\n"x,y",2,\n'.encode())
+        out, _ = self.run_cli("markdown", source, "--range", "B2:C2", "--no-header")
+        self.assertEqual(markdown_table_to_rows(out)[1:], [["", ""]])
+        out, _ = self.run_cli("markdown", source, "--range", "C3")
+        self.assertEqual(markdown_table_to_rows(out), [[""]])
+        self.run_cli("markdown", source, "--range", "B1:D3", fail=True)
+        source.write_bytes(f'label\nvalue,2,{PRIVATE}\n'.encode())
+        out, _ = self.run_cli("markdown", source, "--range", "A1:C1")
+        self.assertEqual(markdown_table_to_rows(out), [["label", "", ""]])
+
+    def test_csv_selection_limits_apply_to_the_slice_and_skip_unused_records(self):
+        data = (f"{PRIVATE}," * 10001 + 'start,end\n"unterminated').encode()
+        out, _ = self.run_cli("markdown", "-", "--delimiter", "csv", "--range", "NTR1:NTS1", stdin=data)
+        self.assertEqual(markdown_table_to_rows(out), [["start", "end"]])
+
+    def test_markdown_roundtrip_preserves_significant_whitespace(self):
+        rows = [["  항목 ", "비고", " "], ["  001  ", "a  b", "   "], ["　키\u00a0", "&#32;", "x | y"]]
+        raw = "\n".join("\t".join(row) for row in rows).encode()
+        out, _ = self.run_cli("markdown", "-", stdin=raw)
+        self.assertEqual(markdown_table_to_rows(out), rows)
+        self.assertIn(r"x \| y", out)
+        self.assertIn("&amp;#32;", out)
+        multiline = " a  \n  b \t"
+        csv_out, _ = self.run_cli("markdown", "-", "--delimiter", "csv", stdin=f'h\n"{multiline}"'.encode())
+        self.assertEqual(markdown_table_to_rows(csv_out), [["h"], [multiline]])
+        book = Workbook()
+        for row in rows + [[multiline, "일반 문장", " 끝 "]]:
+            book.active.append(row)
+        source = self.root / "layout.xlsx"
+        book.save(source)
+        out, _ = self.run_cli("markdown", source, "--sheet", book.active.title, "--range", "A1:C4")
+        self.assertEqual(markdown_table_to_rows(out), rows + [[multiline, "일반 문장", " 끝 "]])
+
+    def test_non_roundtrippable_whitespace_fails_only_inside_the_selection(self):
+        for char in "\v\x1c\x1d\x1e\x1f\x85":
+            with self.subTest(codepoint=ord(char)):
+                raw = f"id\tnote\n1\t{PRIVATE}{char}\n".encode()
+                out, _ = self.run_cli("markdown", "-", "--range", "A1:A2", stdin=raw)
+                self.assertEqual(markdown_table_to_rows(out), [["id"], ["1"]])
+                _, err = self.run_cli("markdown", "-", "--output", "bad.md", stdin=raw, fail=True)
+                self.assertIn(f"U+{ord(char):04X}", err)
 
     def test_tsv_selection_does_not_include_other_rows_or_columns(self):
         source = self.root / "표.tsv"
