@@ -60,16 +60,24 @@ Codex에 아래 문장을 한 번 보내세요. Python 3.10 이상이 필요합�
 
 ```text
 $skill-installer 스킬로 아래 주소의 스킬을 설치하고, 설치된 폴더의 scripts/setup.py를 Python 3.10 이상으로 실행해 줘.
-https://github.com/yooongZa/tabledown/tree/main/skills/tabledown-excel-analysis
+https://github.com/yooongZa/tabledown/tree/main/skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown
 ```
 
-새 대화에 `.xlsx`나 `.xlsm` 파일을 첨부하고 “작년보다 매출이 가장 많이 늘어난 품목은 뭐야? 올해 합계는 어떻게 계산했어?”라고 물어보세요. Codex가 스킬을 선택하면 시트 목록과 머리글에서 필요한 범위를 찾습니다. 값은 Markdown 표로 읽고 합계 셀의 수식과 저장값은 XML로 확인합니다. 답변에서 근거가 된 시트와 범위를 확인할 수 있습니다.
+버전 1.2.0을 설치했다면 위 주소로 새 스킬을 설치하세요. 이전 스킬은 `tabledown-excel-analysis`라는 이름으로 남습니다. 새 스킬만 쓰려면 설치를 확인한 뒤 Codex에서 이전 스킬을 끄세요.
 
-Codex가 다른 도구를 선택할 수도 있습니다. 이 스킬을 지정하려면 질문 앞에 `$tabledown-excel-analysis`를 붙이세요. Agensi를 연결한 에이전트에서는 [무료 Tabledown Export](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml)를 불러와 사용할 수 있습니다.
+새 대화에 `.xlsx`나 `.xlsm` 파일을 첨부하고 궁금한 내용을 물어보세요.
+
+- 작년보다 매출이 가장 많이 늘어난 품목은 뭐야? 올해 합계는 어떻게 계산했어?
+- 안전 재고에 못 미치는 지점별로 몇 개씩 더 보내야 해? 모두 몇 개야?
+- 디자인팀 근무시간 합계는 어떤 수식으로 계산해? 결과도 파일에 저장돼 있어?
+
+Codex가 이 스킬을 선택하면 시트 목록과 머리글에서 필요한 범위를 찾습니다. 값은 Markdown 표로 읽고 수식과 저장값은 XML로 확인합니다. 답변에서 근거가 된 시트와 범위를 확인할 수 있습니다.
+
+Codex가 다른 도구를 선택할 수도 있습니다. 이 스킬을 지정하려면 질문 앞에 `$analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`를 붙이세요. Agensi를 연결한 에이전트에서는 [무료 Tabledown Export](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml)를 불러와 사용할 수 있습니다.
 
 시트와 범위를 지정하면 해당 범위의 결과만 모델에 전달합니다. 예를 들어 “주문.xlsx의 매출 시트 A1:D5를 Markdown 표로 바꾸고 D5의 수식은 XML로 내보내 줘”라고 요청하세요. Google Sheets는 행을 붙여넣거나 CSV·TSV로 내보내 전달하세요.
 
-스크립트는 에이전트의 실행 환경에서 파일을 엽니다. 모델이 표 전체를 대화에 넣지 않고도 분석할 수 있습니다. 선택한 범위에는 숨긴 셀이 포함되며 XML에는 파일명과 수식이 남습니다. 수식을 다시 계산하지 않으므로 저장값이 오래됐거나 없을 수 있습니다. [스킬 사용 지침](skills/tabledown-excel-analysis/SKILL.md)과 [지원 범위 및 실행 환경](docs/APP_SPEC.md#ai-에이전트의-excel-분석과-표-변환)을 참고하세요.
+스크립트는 에이전트의 실행 환경에서 파일을 엽니다. 모델이 표 전체를 대화에 넣지 않고도 분석할 수 있습니다. 선택한 범위에는 숨긴 셀이 포함되며 XML에는 파일명과 수식이 남습니다. 수식을 다시 계산하지 않으므로 저장값이 오래됐거나 없을 수 있습니다. [스킬 사용 지침](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)과 [지원 범위 및 실행 환경](docs/APP_SPEC.md#ai-에이전트의-excel-분석과-표-변환)을 참고하세요.
 
 ### 여러 시트의 계산 근거 추적
 

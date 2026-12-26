@@ -7,9 +7,17 @@
 
 ## [Unreleased]
 
+## Tabledown Excel 분석 1.3.0 · Codex 자동 선택 (2026-12-27)
+
+- [Codex용 스킬](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)의 이름과 설치 폴더를 `analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`으로 바꿨다. [설치 안내](README.md#codex-excel)에 이전 버전 사용자를 위한 절차와 재고·수식 질문 예시를 추가했다. Agensi 1.1.0과 같은 `scripts/export.py`를 사용한다.
+- 재고가 기준에 못 미치는 지점별 부족분을 합산하고, 합계 셀의 수식과 저장값을 구분하도록 안내했다. 떨어진 열을 읽을 때 중간 열의 메모가 출력되지 않는지, 저장된 0과 저장값이 없는 수식을 구분하는지 검사한다.
+- Codex CLI 0.180.0-alpha.5.1은 `omit_skill_descriptions`가 켜져 있었다. 설명만 바꿔 시험한 두 질문에서는 기존처럼 다른 도구가 선택됐다. 이름을 바꾼 중간 후보도 같은 재고 질문을 반복하자 결과가 달라졌다.
+- 최종 후보를 macOS의 Codex `gpt-6.3-astra`에서 시험했다. Agensi와 기본 스프레드시트, 수식 추적 스킬을 켜 둔 채 파일명과 질문만 전달했다. 같은 6문항에서 1.2.0은 4건, 새 후보는 6건 모두 분석 스크립트로 범위를 읽었다. 첫 시험을 포함해 재고와 수식 저장 여부는 각각 3회 모두 실행됐고, 별도 파일 2건에서도 실행됐다. 총 12개 대화에서 원본은 유지됐다. 주문표를 변환한 뒤 모델의 별도 XML 검산이 한 번 실패했으나 재검산과 출력물 대조를 통과했다. 한 모델에서 관찰한 결과다.
+- macOS에서 공개 다운로드 검사 포함 390개와 공통 변환 검사 60개를 통과했다. Windows용 검사는 macOS에서 133개를 통과하고 32개를 건너뛰었다. Windows 실기기 설치와 실행은 확인하지 않았다.
+
 ## Tabledown Excel 분석 1.2.0 · Codex 직접 설치 (2026-12-27)
 
-- [GitHub의 스킬 폴더](skills/tabledown-excel-analysis/SKILL.md)를 Codex에 직접 설치할 수 있게 했다. 설치 방법은 [한국어](README.md#codex-excel)와 [영어](README.en.md#codex-excel)로 안내한다. 모델은 파일과 질문을 보고 이 스킬을 선택할 수 있다. 특정 실행이 필요하면 `$tabledown-excel-analysis`를 지정한다.
+- [1.2.0 스킬 폴더](https://github.com/yooongZa/tabledown/tree/cee981d15187f0e85a1af66b200a2a13f3da81a4/skills/tabledown-excel-analysis)를 Codex에 직접 설치할 수 있게 했다. 설치 방법은 [한국어](README.md#codex-excel)와 [영어](README.en.md#codex-excel)로 안내한다. 모델은 파일과 질문을 보고 이 스킬을 선택할 수 있다. 특정 실행이 필요하면 `$tabledown-excel-analysis`를 지정한다.
 - Codex용 폴더 이름을 `tabledown-export`에서 `tabledown-excel-analysis`로 바꿨다. `scripts/setup.py`가 설치된 스킬의 전용 Python 환경을 준비한다. Agensi 1.1.0의 공개 상태와 데스크톱 앱은 그대로 유지했다. Agensi에서 직접 불러온 1.1.0과 Codex용 1.2.0의 `scripts/export.py`는 바이트 단위로 일치한다.
 - Python 3.10~3.14에서 한글과 공백이 있는 경로에 설치하고 스킬 검사 22개를 각각 통과했다. macOS에서 공개 다운로드 검사 포함 388개와 공통 변환 검사 60개를 통과했다. macOS에서 실행한 Windows용 검사 165개 중 133개가 통과했고 32개는 건너뛰었다. Windows 실기기 설치는 확인하지 않았다.
 - 배포 전 Codex에서 자동 선택을 시험했다. Agensi만 연결한 상태에서 기존 질문 4건의 자동 호출은 0건이었다. 같은 네 질문으로 GitHub의 기존 `tabledown-export`를 직접 설치해 시험했을 때는 1건이었다. 새 이름의 후보는 기존 4건 모두 시트와 머리글을 조회하고 범위를 읽었다. 추가한 재고 계산과 수식 결과 저장 여부 질문에서는 다른 도구를 사용했다. 한 모델에서 질문별로 한 번씩 시험한 결과다.

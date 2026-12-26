@@ -14,7 +14,7 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skills/tabledown-excel-analysis/scripts/export.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/scripts/export.py"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 SHEET = "매출 & 정산"
 SELECTION = ("--sheet", SHEET, "--range", "B2:D4")
@@ -34,15 +34,19 @@ def workbook(path):
     rates = book.create_sheet("단가 표")
     rates["A1"] = 123456789
     rates["A2"] = PRIVATE
+    return save_with_cache(book, path, "C3", "246913578")
+
+
+def save_with_cache(book, path, address, result):
+    """Supply one saved formula result in the first sheet. openpyxl writes empty caches."""
     raw = BytesIO()
     book.save(raw)
-    # openpyxl writes formulas without caches. Supply one known saved result.
     with ZipFile(raw) as source, ZipFile(path, "w") as dest:
         for entry in source.infolist():
             data = source.read(entry)
             if entry.filename == "xl/worksheets/sheet1.xml":
                 root = ET.fromstring(data)
-                root.find(f".//{NS}c[@r='C3']/{NS}v").text = "246913578"
+                root.find(f".//{NS}c[@r='{address}']/{NS}v").text = result
                 data = ET.tostring(root, encoding="utf-8")
             if entry.filename == "[Content_Types].xml" and path.suffix == ".xlsm":
                 data = data.replace(b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
@@ -176,6 +180,24 @@ class ExportSkillTests(unittest.TestCase):
         for page in (0, -1, 3):
             self.run_cli("sheets", source, "--page", page, fail=True)
         self.run_cli("headers", source, "--sheet", PRIVATE + "hidden", fail=True)
+
+    def test_inventory_comparison_reads_only_the_three_relevant_columns(self):
+        source = self.root / "지점.xlsx"
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "재고"
+        sheet.append(["지점", "재고", "담당자", "안전 재고"])
+        sheet.column_dimensions["C"].hidden = True
+        for branch, current, target in (("가", 1, 4), ("나", 7, 7), ("다", 20, 10), ("라", 3, 8)):
+            sheet.append([branch, current, PRIVATE, target])
+        book.save(source)
+        name = self.preview("sheets", source)["sheets"][0]["name"]
+        headers = self.preview("headers", source, "--sheet", name)
+        self.assertEqual(headers["header_candidates"], [{"A1": "지점", "B1": "재고", "D1": "안전 재고"}])
+        labels, _ = self.run_cli("markdown", source, "--sheet", name, "--range", "A1:B5")
+        targets, _ = self.run_cli("markdown", source, "--sheet", name, "--range", "D1:D5")
+        self.assertEqual(labels.splitlines()[2:], ["| 가 | 1 |", "| 나 | 7 |", "| 다 | 20 |", "| 라 | 3 |"])
+        self.assertEqual(targets.splitlines()[2:], ["| 4 |", "| 7 |", "| 10 |", "| 8 |"])
 
     def test_titles_hidden_axes_and_grouped_headers(self):
         source = self.root / "group.xlsx"
@@ -351,6 +373,23 @@ class ExportSkillTests(unittest.TestCase):
             self.assertNotIn(hidden, err)
         self.assertNotIn("단가 표", out)
         self.assertNotIn("IF(", out)
+
+    def test_single_formula_xml_distinguishes_saved_zero_from_missing_result(self):
+        source = self.root / "잔액.xlsx"
+        book = Workbook()
+        sheet = book.active
+        sheet.title = SHEET
+        sheet.append([PRIVATE, 12, 12, "=B1-C1"])
+        sheet.append([PRIVATE, 12, 10, "=B2-C2"])
+        save_with_cache(book, source, "D1", "0")
+        for row, status, value in ((1, "있음", "0"), (2, "없음", None)):
+            with self.subTest(row=row):
+                xml, _ = self.run_cli("xml", source, "--sheet", SHEET, "--range", f"D{row}")
+                cell, = ET.fromstring(xml).findall("./행/셀")
+                self.assertEqual(cell.get("주소"), f"$D${row}")
+                self.assertEqual(cell.get("수식"), f"=B{row}-C{row}")
+                self.assertEqual(cell.get("저장결과"), status)
+                self.assertEqual(cell.get("값"), value)
 
     def test_formula_xml_preserves_selection_addresses_types_and_cache_state(self):
         for suffix in (".xlsx", ".xlsm"):

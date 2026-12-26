@@ -57,16 +57,24 @@ XML exports support up to **10,000 selected cells**, **5,000,000 cell-value char
 Send this message to Codex once. Setup requires Python 3.10 or later and creates a virtual environment inside the skill folder. You can use the skill without the desktop app or an Agensi account.
 
 ```text
-Use $skill-installer to install https://github.com/yooongZa/tabledown/tree/main/skills/tabledown-excel-analysis and run scripts/setup.py in the installed folder with Python 3.10 or later.
+Use $skill-installer to install https://github.com/yooongZa/tabledown/tree/main/skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown and run scripts/setup.py in the installed folder with Python 3.10 or later.
 ```
 
-In a new conversation, attach an `.xlsx` or `.xlsm` file and ask “Which product had the biggest increase in sales since last year? How was this year's total calculated?” When Codex selects the skill, it checks sheet names and headers, chooses the relevant cells and cites the ranges it used. It reads values as Markdown and checks formulas and saved results in XML.
+If you installed version 1.2.0, use the new URL above. The previous skill remains installed as `tabledown-excel-analysis`. To keep only the new skill active, verify the installation and disable the previous skill in Codex.
 
-Codex may choose another tool. To request this skill explicitly, start your question with `$tabledown-excel-analysis`. Agents connected to Agensi can also load [Tabledown Export for free](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml).
+In a new conversation, attach an `.xlsx` or `.xlsm` file and ask a question.
+
+- Which product had the biggest increase in sales since last year? How was this year's total calculated?
+- Which branches are below their safety stock? How many units should we send to each branch and in total?
+- What formula adds up the design team's hours? Did the workbook save the result?
+
+When Codex selects the skill, it checks sheet names and headers, chooses the relevant cells and cites the ranges it used. It reads values as Markdown and checks formulas and saved results in XML.
+
+Codex may choose another tool. To request this skill explicitly, start your question with `$analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`. Agents connected to Agensi can also load [Tabledown Export for free](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml).
 
 For a direct export, try “Convert Sales!A1:D5 in orders.xlsx to Markdown and export the formula in D5 as XML.” For Google Sheets, paste the rows or supply a CSV or TSV export.
 
-The script opens the file in the agent's Python environment. Selected ranges include hidden cells. XML includes the filename and formula text. Saved results can be missing or stale. The script never recalculates. See the [skill instructions](skills/tabledown-excel-analysis/SKILL.md) for commands and requirements.
+The script opens the file in the agent's Python environment. Selected ranges include hidden cells. XML includes the filename and formula text. Saved results can be missing or stale. The script never recalculates. See the [skill instructions](skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md) for commands and requirements.
 
 ### Tracing calculations across sheets
 

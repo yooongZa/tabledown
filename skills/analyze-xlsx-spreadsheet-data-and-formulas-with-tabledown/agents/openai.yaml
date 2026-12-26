@@ -1,0 +1,6 @@
+interface:
+  display_name: "Tabledown Excel 분석"
+  short_description: "엑셀에서 필요한 값과 수식을 찾아 부족분, 증감, 계산 결과의 저장 여부를 확인합니다"
+  default_prompt: "$analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown 스킬로 이 엑셀 파일에서 가장 많이 늘어난 항목을 찾고 합계 계산 근거를 설명해 줘."
+policy:
+  allow_implicit_invocation: true

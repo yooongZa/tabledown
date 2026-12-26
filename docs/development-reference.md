@@ -454,12 +454,15 @@ Markdown 에디터도 HTML을 우선할 수 있다. Obsidian 1.13.7에서는 `te
 
 ### Codex용 Excel 분석 스킬의 설치와 검증
 
-[Tabledown Excel 분석](../skills/tabledown-excel-analysis/SKILL.md)은 Codex가 사용자의 질문에 맞는 셀을 고를 때 쓴다. [README의 설치 안내](../README.md#codex-excel)대로 GitHub에서 폴더를 설치한 뒤, 그 안의 `scripts/setup.py`를 Python 3.10 이상으로 실행한다. 기본 Python이나 Codex의 내장 Python에 필요한 패키지가 모두 있다고 가정하지 않는다. 2026년 12월 27일 시험에서 한쪽에는 openpyxl이, 다른 쪽에는 defusedxml이 없었다. 설치된 스킬의 `.venv`를 사용해 이 문제를 해결했다.
+[Tabledown Excel 분석](../skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)은 Codex가 사용자의 질문에 맞는 셀을 고를 때 쓴다. [README의 설치 안내](../README.md#codex-excel)대로 GitHub에서 폴더를 설치한 뒤, 그 안의 `scripts/setup.py`를 Python 3.10 이상으로 실행한다. 기본 Python이나 Codex의 내장 Python에 필요한 패키지가 모두 있다고 가정하지 않는다. 2026년 12월 27일 시험에서 한쪽에는 openpyxl이, 다른 쪽에는 defusedxml이 없었다. 설치된 스킬의 `.venv`를 사용해 이 문제를 해결했다.
+
+[Codex CLI의 스킬 선택 방식](https://developers.openai.com/codex/skills/#skill-descriptions-in-codex-cli)에 따르면 0.176.0부터 기본 설정에서 모델이 처음 받는 목록에 스킬 이름과 경로만 들어간다. `codex --version`과 `codex features list`에서 버전과 `omit_skill_descriptions` 설정을 확인한다. 이 설정이 켜진 경우 이름에서 작업과 파일 형식을 알아볼 수 있어야 한다. 이름을 변경할 때는 폴더, `SKILL.md`의 `name`, `agents/openai.yaml`의 예시, 두 언어의 설치 주소와 검사 경로를 함께 갱신한다.
 
 1. 저장소에서 `python -m unittest discover -s tests -p 'test_tabledown_export_skill.py' -v`를 실행한다. `NativeSetupTests`는 기존 환경 보호, 설치 중단 후 정리, 재실행 시 패키지 재설치 방지를 검사한다. 패키지 다운로드와 실제 파일 읽기는 별도로 확인한다.
 2. 설치된 `scripts/export.py`와 검증 대상의 해시를 비교한다. 설치한 폴더의 Python으로 `sheets`, `headers`, `markdown`, `xml`을 실행한다. 선택한 셀 주소와 저장값, 저장 결과가 없는 수식, 원본 보존을 확인한다.
 3. 자동 선택 여부는 새 대화에서 검증한다. 기존 스프레드시트 스킬을 켜 두고, 설치된 스킬이 목록에 표시되는지 확인한다. 프로젝트와 분리된 폴더에 시험용 파일 한 개를 두고 파일명과 질문만 전달한다. 설치 시 사용한 문장이나 예상 답을 대화에 넣지 않는다.
-4. 실행 기록에서 스킬 선택, 시트와 머리글 조회, 실제 범위 읽기와 정답을 따로 판정한다. 다른 스킬이 함께 실행될 수 있다. `tabledown-formula-trace`만 실행하거나 직접 파일을 풀어 답한 사례는 `tabledown-excel-analysis` 실행으로 세지 않는다. 비교할 때는 같은 질문과 원본 파일을 사용한다.
+4. 실행 기록에서 스킬 선택, 시트와 머리글 조회, 실제 범위 읽기와 정답을 따로 판정한다. 다른 스킬이 함께 실행될 수 있다. `tabledown-formula-trace`만 실행하거나 직접 파일을 풀어 답한 사례는 `analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown` 실행으로 세지 않는다. 비교할 때는 같은 질문과 원본 파일을 사용한다.
+5. 재고 부족분과 수식의 저장 여부는 같은 질문을 새 대화에서 반복한다. 재고와 기준값이 떨어진 열에 있을 때 중간 열의 메모가 출력됐는지 확인한다. 수식의 경우 저장된 0과 저장값이 없는 셀을 구분한다. 스킬이 읽은 범위와 모델이 추가로 실행한 검사 결과를 따로 기록한다.
 
 별도 수식 추적 스킬과 함께 실행할 때 `export.py`의 `-I` 옵션을 `trace.py`에도 적용하면 같은 폴더의 `graph.py`를 찾지 못한다. 수식 추적 스킬의 실행 예시를 따르거나 전용 Python에서 `-E -s`로 `trace.py`를 실행한다.
 

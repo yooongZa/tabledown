@@ -1,9 +1,9 @@
 ---
-name: tabledown-excel-analysis
-description: "Use for read-only questions about an existing Excel file (.xlsx or .xlsm). Find the relevant cells by sheet and header, compare values, rank items, compute shares, or explain totals and formulas. 엑셀 파일과 질문만 주어져도 수치 비교, 순위, 비중, 합계와 수식 확인에 사용한다. 필요한 범위의 값은 Markdown으로, 수식과 저장값은 XML로 읽는다. Also convert CSV, TSV and pasted rows to Markdown."
+name: analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown
+description: "Analyze saved Excel files (.xlsx, .xlsm) without editing them. Filter rows by a threshold, calculate inventory shortfalls, compare periods, rank items and compute shares. Check formulas and cached results. 엑셀에서 기준 미달인 항목을 골라 재고 부족분과 보충 수량을 합산하거나, 순위·비중·증감과 합계 수식·결과 저장 여부를 확인할 때 쓴다. Read selected ranges as Markdown or formula XML. Convert CSV, TSV and pasted rows to Markdown."
 license: MIT
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # Tabledown Excel Analysis
@@ -41,7 +41,11 @@ The default window starts at the reported top left or A1. Each window covers at 
 
 ## Read values and formulas
 
-Use Markdown for values. Use XML when the question concerns a calculation, a formula or an exact cell address. For example, read item names and totals, then inspect the total cell if needed. A direct sum can be checked from these ranges. Trace further only when the question involves additional inputs or dependencies.
+For a threshold question, use the row label, actual and required columns. Read disjoint columns separately when other fields intervene. Compute a shortfall per row as `max(required - actual, 0)` and sum only positive amounts. Check units and flag missing measurements. A surplus in one row does not offset another row's shortfall unless the user requests pooling.
+
+For a question about a formula's saved result, locate the row by its label, then run `xml` on the formula cell. Report the formula and its cache status separately. A calculation from the inputs cannot establish that Excel saved the result. A saved zero has `저장결과="있음"` and `값="0"`. An empty cache has `저장결과="없음"` and no `값` attribute. Checking a single formula and its cache needs no dependency trace.
+
+Use Markdown for values and arithmetic comparisons. Use XML when inspecting formulas, saved results or exact cell addresses. Check totals and shares against the selected values. If the ranges and XML already answer the question, avoid reopening the workbook with a second parser. Trace further only for additional inputs or dependencies.
 
 ```text
 python -I scripts/export.py markdown orders.xlsx --sheet Orders --range A1:A5
