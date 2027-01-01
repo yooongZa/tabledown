@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 if sys.platform == "darwin":
     from bs4 import BeautifulSoup
@@ -64,18 +64,20 @@ def _merged_selection():
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS app dependencies")
 class CopyAsMarkdownActionTests(unittest.TestCase):
     def setUp(self):
+        self._patch("tablemark.app._excel_executor").return_value.uses_data_requests = True
         # Even an accidentally unpatched route must not access the real clipboard.
         pasteboards = self._patch("tablemark.clipboard.NSPasteboard")
         pasteboards.generalPasteboard.side_effect = AssertionError(
             "system clipboard access is forbidden in these tests"
         )
+        self.generation = self._patch("tablemark.app.clipboard_change_count", return_value=17)
         self.writer = self._patch("tablemark.app.write_table_clipboard")
         self.old_writer = self._patch("tablemark.app.write_clipboard")
         self.xml_writer = self._patch("tablemark.app.write_text_only_clipboard")
         self.clipboard_reader = self._patch("tablemark.app.read_clipboard")
-        self.formula_reader = self._patch("tablemark.app.read_stable_selected_excel_formulas")
+        self.formula_reader = self._patch("tablemark.excel_flow.start_batched_read")
         self.reader = self._patch(
-            "tablemark.app.read_stable_selected_excel_table",
+            "tablemark.app.read_selected_excel_table",
             return_value=_selection([["항목", "값"], ["사과", "2"]]),
         )
         self.logger = self._patch("tablemark.app.log")
@@ -124,7 +126,12 @@ class CopyAsMarkdownActionTests(unittest.TestCase):
         app = self._app()
         self._run(app)
         markdown, html = self._copied()
-        self.reader.assert_called_once_with()
+        self.assertEqual(app._copy_progress.show.call_args_list, [
+            call("markdown_pending", "ko"),
+            call("copy_ready", "ko", generation=self.writer.return_value),
+        ])
+        self.reader.assert_called_once()
+        self.assertTrue(callable(self.reader.call_args.kwargs["check_cancelled"]))
         self.assertEqual(markdown.strip("\n"), (
             "| 항목 | 금액 | 설명 | 날짜 | 비율 |   |\n"
             "| --- | --- | --- | --- | --- | --- |\n"
@@ -318,6 +325,8 @@ class CopyAsMarkdownActionTests(unittest.TestCase):
                 self._run(app)
                 self.writer.assert_called_once()
                 app._flash_icon_success.assert_not_called()
+                app._copy_progress.show.assert_called_once_with("markdown_pending", "ko")
+                self.assertEqual(app._copy_progress.mock_calls[-1], call.hide())
                 app._safe_alert.assert_called_once_with("Tabledown", t(f"markdown.error.{code}", "ko"))
                 self.assertNotIn("PRIVATE_VALUE", repr(self.logger.call_args_list))
                 self.assertFalse(app._explicit_export_lock.locked())
@@ -330,7 +339,7 @@ class CopyAsMarkdownActionTests(unittest.TestCase):
                 self.reader.reset_mock()
                 app = self._app()
                 if during_read:
-                    def stop_after_read():
+                    def stop_after_read(**_):
                         app._stop_watcher.set()
                         return selected
                     self.reader.side_effect = stop_after_read
@@ -386,18 +395,18 @@ class CopyAsMarkdownActionTests(unittest.TestCase):
             patch("tablemark.app.AppHelper.callAfter", side_effect=lambda cb, *args: queued.append((cb, args))),
         ):
             app.copy_as_markdown(None)
-            for item in (app.copy_xml_item, app.copy_excel_formulas_item):
+            for item in (app.copy_xml_item, app.copy_excel_flow_item):
                 item._menuitem.setEnabled_.assert_called_with(False)
             app.copy_as_markdown(None)
             app.copy_as_xml(None)
-            TabledownApp.copy_selected_excel_formulas(app, None)
+            TabledownApp.copy_selected_excel_flow(app, None)
         self.assertEqual(len(queued), 1)
         self.assertEqual(app._safe_alert.call_count, 3)
         self.reader.assert_not_called()
         callback, args = queued[0]
         callback(*args)
         self.writer.assert_called_once()
-        for item in (app.copy_xml_item, app.copy_excel_formulas_item):
+        for item in (app.copy_xml_item, app.copy_excel_flow_item):
             item._menuitem.setEnabled_.assert_called_with(True)
         self.assertFalse(app._explicit_export_lock.locked())
 

@@ -90,12 +90,11 @@ class TableReaderTests(unittest.TestCase):
         changed = tuple('Other' if i == 0 else value for i,value in enumerate(identity))
         self.assertEqual(self.read(selected(), identity=[identity, changed]).code, formula.SELECTION_CHANGED)
 
-    def test_requires_two_equal_snapshots(self):
-        one = self.read(selected())
-        two = self.read(selected(display=('2.00','','',' x ')))
-        for results, expected in (([one,two,two], formula.SUCCESS), ([one,two,one], formula.SELECTION_CHANGED), ([table.ExcelTableResult(formula.SELECTION_CHANGED),two,two], formula.SUCCESS)):
-            with mock.patch.object(table, 'read_selected_excel_table', side_effect=results):
-                self.assertEqual(table.read_stable_selected_excel_table().code, expected)
+    def test_display_and_merges_are_read_in_one_com_session(self):
+        with mock.patch.object(formula, "read_with_com", wraps=formula.read_with_com) as sessions:
+            result = self.read(selected())
+        self.assertTrue(result.ok)
+        sessions.assert_called_once()
 
     def test_xml_fill_records_actual_source_cells(self):
         selection = ExcelTableSelection('Book.xlsx','Sheet1','$A$1:$C$3',3,3,
@@ -121,7 +120,7 @@ class GeneralXmlActionTests(unittest.TestCase):
         class ImmediateThread:
             def __init__(self, *, target, **kwargs): self.target=target
             def start(self): self.target()
-        with mock.patch.object(self.module.threading,'Thread',ImmediateThread), mock.patch.object(self.module,'clipboard_change_count',return_value=41), mock.patch.object(self.module,'read_stable_selected_excel_table',return_value=table.ExcelTableResult(code,selection)) as reader, mock.patch.object(self.module,'write_text_only_clipboard',side_effect=write_error) as writer, mock.patch.object(self.module,'read_clipboard') as old_clipboard, mock.patch.object(self.module,'log'):
+        with mock.patch.object(self.module.threading,'Thread',ImmediateThread), mock.patch.object(self.module,'clipboard_change_count',return_value=41), mock.patch.object(self.module,'read_selected_excel_table',return_value=table.ExcelTableResult(code,selection)) as reader, mock.patch.object(self.module,'write_text_only_clipboard',side_effect=write_error,return_value=47) as writer, mock.patch.object(self.module,'read_clipboard') as old_clipboard, mock.patch.object(self.module,'log'):
             app.copy_as_xml(None,None)
         self.assertFalse(app._formula_export_lock.locked())
         old_clipboard.assert_not_called()
@@ -131,17 +130,20 @@ class GeneralXmlActionTests(unittest.TestCase):
         app, writer, reader = self.run_action()
         self.assertEqual(ET.fromstring(writer.call_args.args[0]).get('주소'), '$A$1:$B$2')
         self.assertEqual(writer.call_args.kwargs['expected_change_count'],41)
-        self.assertEqual(app._show_message_box_async.call_args.args[0], self.module.t('table_export.success','ko'))
+        app._show_message_box_async.assert_not_called()
+        app._feedback.notify.assert_called_once_with(self.module.t('table_export.success','ko'), self.module.t('copy.ready_title','ko'), generation=47, pending=False)
         self.assertIn('is_cancelled',reader.call_args.kwargs)
 
     def test_read_failure_preserves_clipboard(self):
         app, writer, _ = self.run_action(code='display_overflow')
         writer.assert_not_called()
+        app._feedback.notify.assert_not_called()
         self.assertEqual(app._show_message_box_async.call_args.args[0], self.module.t('table_export.error.display_overflow','ko'))
 
     def test_new_copy_and_failed_write_never_report_success(self):
         for error,key in ((self.module.ClipboardChangedError(),'clipboard_changed'),(self.module.ClipboardWriteError(),'clipboard_write_failed')):
             app, writer, _ = self.run_action(write_error=error)
+            app._feedback.notify.assert_not_called()
             self.assertEqual(app._show_message_box_async.call_args.args[0], self.module.t('table_export.error.'+key,'ko'))
 
     def test_general_and_formula_share_gate_and_snapshot_setting(self):
@@ -151,9 +153,9 @@ class GeneralXmlActionTests(unittest.TestCase):
             def __init__(self, *, target, **kwargs): workers.append(target)
             def start(self): pass
         selection=ExcelTableSelection('Book.xlsx','Sheet1','$A$1:$B$2',2,2,('A','B','x','1'),())
-        with mock.patch.object(self.module.threading,'Thread',HeldThread), mock.patch.object(self.module,'clipboard_change_count',return_value=41), mock.patch.object(self.module,'read_stable_selected_excel_table',return_value=table.ExcelTableResult(formula.SUCCESS,selection)), mock.patch.object(self.module,'selection_to_xml',return_value='<표/>') as serialize, mock.patch.object(self.module,'write_text_only_clipboard'), mock.patch.object(self.module,'read_clipboard') as read, mock.patch.object(self.module,'log'):
+        with mock.patch.object(self.module.threading,'Thread',HeldThread), mock.patch.object(self.module,'clipboard_change_count',return_value=41), mock.patch.object(self.module,'read_selected_excel_table',return_value=table.ExcelTableResult(formula.SUCCESS,selection)), mock.patch.object(self.module,'selection_to_xml',return_value='<표/>') as serialize, mock.patch.object(self.module,'write_text_only_clipboard'), mock.patch.object(self.module,'read_clipboard') as read, mock.patch.object(self.module,'log'):
             app.copy_as_xml(None,None)
-            app.copy_selected_excel_formulas(None,None)
+            app.copy_selected_excel_flow(None,None)
             self.assertEqual(len(workers),1)
             self.assertFalse(app._augment_clipboard())
             read.assert_not_called()

@@ -89,13 +89,41 @@ def whole_axis(raw):
     return bool(_COLUMNS.fullmatch(address) or _ROWS.fullmatch(address))
 
 
-def links(book: Book, key: Key, cell: Cell) -> Links:
+def named_reference(token):
+    return "!" not in token and not re.fullmatch(
+        r"\$?[a-zA-Z]{1,3}\$?\d+(?::\$?[a-zA-Z]{1,3}\$?\d+)?", token
+    )
+
+
+_MODIFIERS = re.compile(
+    r'''"(?:[^"]|"")*"|'(?:[^']|'')*'|\[[^]]*]|(?P<implicit>(?<![\w.])@)|(?P<spill>(?<=[0-9)])#(?=[\s,;+\-*/^&%=<>)]|$))''')
+
+
+def _tokens_formula(formula, issues):
+    """Adapt newer Excel operators for tokenization only. Never rewrite the evidence."""
+    if "@" not in formula and "#" not in formula:
+        return formula
+
+    def repl(match):
+        if match.lastgroup == "implicit":
+            issues.append("implicit_intersection")
+            return ""
+        if match.lastgroup == "spill":
+            issues.append("spill_reference")
+            # Mark this operand as unsupported. Other explicit A1 references
+            # in the same formula remain available, including the fallback.
+            return "[]"
+        return match[0]
+    return _MODIFIERS.sub(repl, formula)
+
+
+def links(book: Book, key: Key, cell: Cell, *, validating_flow=False) -> Links:
     refs, issues, funcs = {}, list(cell.issues), []
     formula = cell.formula
     if not formula:
         return Links(refs, issues, funcs, [])
     try:
-        tokens = Tokenizer(formula).items
+        tokens = Tokenizer(_tokens_formula(formula, issues)).items
     except (TokenizerError, IndexError, ValueError, RecursionError):
         return Links({}, issues + ["unsupported_formula_syntax"], [], [])
     if len(tokens) > MAX_TOKENS:
@@ -115,13 +143,18 @@ def links(book: Book, key: Key, cell: Cell) -> Links:
         token = t.value
         if token in refs:
             continue
+        if ("xlsb_reconstructed_formulas" in book.notes
+                and re.match(r"^'?SH33TJS(?:SRC|ERR|SAME)\d*'?!", token, re.I)
+                and token.partition("!")[0].strip("'").casefold() not in book.sheets):
+            issues.append("xlsb_unresolved_or_external_reference")
+            continue
         try:
             ref = resolve(book, key[0], token, local_scope=local_scope)
         except ValueError as e:
             issues.append(str(e))
             continue
         if whole_axis(token):
-            if book.source == "xml":
+            if book.source == "xml" and ref not in cell.slices and not validating_flow:
                 issues.append("whole_row_or_column_not_exported")
                 continue
             issues.append("whole_row_or_column_reference")
@@ -189,6 +222,8 @@ class _SavedCells:
     def within(self, sheet, area):
         key = sheet, area
         if key not in self.cache:
+            if hasattr(self.book.cells, "ensure"):
+                self.book.cells.ensure(sheet)
             self.scanned += len(self.book.cells)
             if self.scanned > MAX_SCAN:
                 raise ValueError("sparse_scan_limit")
@@ -206,7 +241,7 @@ class _SavedCells:
         return self.cache[key]
 
 
-def trace(book: Book, addresses, depth=16, limit=300) -> dict:
+def trace(book: Book, addresses, depth=16, limit=300, *, focus=False, selection=False) -> dict:
     from check import arithmetic_check
     from matches import exact_match
     roots = _seeds(book, addresses)
@@ -216,6 +251,8 @@ def trace(book: Book, addresses, depth=16, limit=300) -> dict:
     seen = set(roots)
     nodes, edges, used_by = {}, defaultdict(list), defaultdict(set)
     saved = _SavedCells(book)
+    filter_budget = [100_000]
+    edge_limit = 2_000 if selection else MAX_EDGES
     total = 0
     while queue:
         key, level = queue.popleft()
@@ -235,6 +272,18 @@ def trace(book: Book, addresses, depth=16, limit=300) -> dict:
             node["selection"] = "possible_inputs_not_evaluated"
         if parts.references:
             node["references"] = []
+        slices = cell.slices
+        if cell.prior_match:
+            node["exported_match_evidence"] = cell.prior_match
+        if focus and level < depth and book.source == "workbook" and "selection" in node:
+            from matches import select_verified_rows
+            projection = select_verified_rows(book, parts, cell, filter_budget)
+            if projection:
+                slices, evidence = projection
+                if slices:
+                    node.update(match_evidence=evidence, selection="verified_rows_only")
+                else:
+                    node["arithmetic_check"] = evidence["result_check"]
         operands = {}
         for token, (sheet, area) in parts.references.items():
             group = {"token": token, "range": address_of((sheet, area))}
@@ -244,9 +293,19 @@ def trace(book: Book, addresses, depth=16, limit=300) -> dict:
                 missing = "depth_limit"
             elif sheet.casefold() not in book.sheets:
                 missing = "missing_sheet"
+            elif selection and whole_axis(token):
+                missing = "whole_row_or_column_reference"
+            elif selection and named_reference(token):
+                # The desktop selection follows explicit A1 addresses only.
+                missing = "unsupported_defined_name"
             else:
                 try:
-                    if whole_axis(token):
+                    if (sheet, area) in slices:
+                        group["coverage"] = ("saved_nonempty_cells_only" if whole_axis(token)
+                                             else "partial_inputs_only" if "partial_input_set" in cell.issues
+                                             else "filtered_inputs_only")
+                        cells = slices[sheet, area]
+                    elif whole_axis(token):
                         group["coverage"] = "saved_nonempty_cells_only"
                         cells = saved.within(sheet, area)
                     else:
@@ -254,7 +313,7 @@ def trace(book: Book, addresses, depth=16, limit=300) -> dict:
                 except ValueError as exc:
                     missing = str(exc)
                 else:
-                    if total + len(cells) > MAX_EDGES:
+                    if total + len(cells) > edge_limit:
                         missing = "edge_limit"
                     elif len(seen) + sum(x not in seen for x in cells) > limit:
                         missing = "node_limit"
@@ -272,16 +331,26 @@ def trace(book: Book, addresses, depth=16, limit=300) -> dict:
                 linked = address_of(k)
                 edges[display].append(linked)
                 used_by[linked].add(display)
-        if cell.formula and not set(issues) - {"missing_cache", "excel_error", "single_cell_array_lookup"}:
+        if not slices and cell.formula and not set(issues) - {"missing_cache", "excel_error", "single_cell_array_lookup"}:
             check = arithmetic_check(parts.tokens, operands, cell)
             if check is not None:
                 node["arithmetic_check"] = check
             if "selection" in node:
                 evidence = exact_match(parts.tokens, operands, parts.references, cell)
-                if evidence is not None:
+                if evidence and evidence.get("result_check", {}).get("comparison") == "differs":
+                    node["arithmetic_check"] = evidence["result_check"]
+                elif evidence is not None:
                     node["selection"] = ("candidate_rows_for_error" if cell.kind == "error"
                                          else "exact_match_saved_values")
                     node["match_evidence"] = evidence
+        if cell.prior_difference is not None and not (node.get("arithmetic_check") or node.get("match_evidence")):
+            node["arithmetic_check"] = {
+                "basis": "prior_xml_not_rechecked", "computed": cell.prior_difference,
+                "comparison": "prior_difference_not_rechecked",
+            }
+            issues.append("prior_difference_not_rechecked")
+        elif node.get("arithmetic_check", {}).get("comparison") == "differs" and issues:
+            issues.append("saved_result_differs")
         node["issues"] = list(dict.fromkeys(issues))
         nodes[display] = node
 
@@ -293,6 +362,9 @@ def trace(book: Book, addresses, depth=16, limit=300) -> dict:
         comparison = node.get("arithmetic_check") or node.get("match_evidence", {}).get("result_check", {})
         if comparison.get("comparison") == "differs":
             differences.append({"cell": name, "saved": node["value"], "computed": comparison["computed"]})
+        elif comparison.get("comparison") == "prior_difference_not_rechecked":
+            differences.append({"cell": name, "saved": node["value"], "computed": comparison["computed"],
+                                "basis": "prior_xml_not_rechecked"})
     return {**_base(book), "targets": targets, "pattern_exceptions": _patterns(book, roots),
             "error_paths": _error_paths(targets, nodes, edges), "differences": differences,
             "nodes": list(nodes.values()), "issues": dict(problems),

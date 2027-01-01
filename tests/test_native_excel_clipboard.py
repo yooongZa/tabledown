@@ -67,17 +67,25 @@ class ExcelNativeMacTests(unittest.TestCase):
 
     def test_markdown_custom_format_failure_is_not_success(self):
         from tablemark.clipboard import write_table_clipboard, ClipboardWriteError
+        from tests.test_excel_formula_macos import FakePasteboard
+
         for error in ("write", "verification"):
-            pb = Mock()
-            pb.changeCount.return_value = 10
-            data = {}
-            pb.setString_forType_.side_effect = lambda value, key: data.setdefault(key, value)
-            pb.stringForType_.side_effect = data.get
-            pb.setData_forType_.return_value = error != "write"
-            pb.dataForType_.return_value = b"wrong"
+            pb = FakePasteboard()
+            pb.change_count = 10
+            if error == "verification":
+                pb.dataForType_ = Mock(return_value=b"wrong")
             with self.subTest(error=error), patch("tablemark.clipboard.NSPasteboard") as boards:
                 boards.generalPasteboard.return_value = pb
-                with self.assertRaises(ClipboardWriteError):
-                    write_table_clipboard(MARKDOWN, TABLE, expected_change_count=10)
-                pb.clearContents.assert_called_once()
-                pb.setData_forType_.assert_called_once()
+                if error == "write":
+                    with patch("tablemark.clipboard.NSPasteboardItem") as items:
+                        item = items.alloc.return_value.init.return_value
+                        item.setData_forType_.return_value = False
+                        with self.assertRaises(ClipboardWriteError):
+                            write_table_clipboard(MARKDOWN, TABLE, expected_change_count=10)
+                        item.setData_forType_.assert_called_once()
+                        self.assertEqual(pb.clear_count, 0)
+                else:
+                    with self.assertRaises(ClipboardWriteError):
+                        write_table_clipboard(MARKDOWN, TABLE, expected_change_count=10)
+                    pb.dataForType_.assert_called_once()
+                    self.assertEqual(pb.clear_count, 1)

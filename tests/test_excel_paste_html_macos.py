@@ -37,6 +37,9 @@ if sys.platform == "darwin":
 class ExcelPasteHtmlTests(unittest.TestCase):
     def setUp(self):
         # Any unexpected production clipboard route fails before native access.
+        generation = patch("tablemark.app.clipboard_change_count", return_value=17)
+        generation.start()
+        self.addCleanup(generation.stop)
         patcher = patch("tablemark.clipboard.NSPasteboard")
         self.boards = patcher.start()
         self.addCleanup(patcher.stop)
@@ -47,7 +50,7 @@ class ExcelPasteHtmlTests(unittest.TestCase):
     def _capture(self, selection, *, xml=False):
         app = xml_tests.CopyAsXmlActionTests._app()
         with (
-            patch("tablemark.app.read_stable_selected_excel_table",
+            patch("tablemark.app.read_selected_excel_table",
                   return_value=selection) as reader,
             patch("tablemark.app.write_table_clipboard") as table_writer,
             patch("tablemark.app.write_text_only_clipboard") as xml_writer,
@@ -59,7 +62,8 @@ class ExcelPasteHtmlTests(unittest.TestCase):
                 _EXPORT_TABLE if xml else _EXPORT_MARKDOWN, 17, False,
             )
         self.assertEqual(outcome, ("success", None))
-        reader.assert_called_once_with()
+        reader.assert_called_once()
+        self.assertTrue(callable(reader.call_args.kwargs["check_cancelled"]))
         preserving_writer.assert_not_called()
         clipboard_reader.assert_not_called()
         if xml:
@@ -182,7 +186,7 @@ class ExcelPasteHtmlTests(unittest.TestCase):
         app = xml_tests.CopyAsXmlActionTests._app()
         with (
             patch("tablemark.app.MAX_MARKDOWN_EXPORT_BYTES", exact_size - 1),
-            patch("tablemark.app.read_stable_selected_excel_table", return_value=selected),
+            patch("tablemark.app.read_selected_excel_table", return_value=selected),
             patch("tablemark.app.write_table_clipboard") as writer,
             patch("tablemark.app.log"),
         ):

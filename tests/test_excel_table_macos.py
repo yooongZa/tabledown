@@ -16,12 +16,15 @@ from tablemark.converter.table_xml import (
 )
 from tablemark.excel_formula import (
     _AE_LIST_DESCRIPTOR_TYPE,
+    _TOPOLOGY_HANDLER,
     _descriptor_to_python,
     AUTOMATION_DENIED,
     AUTOMATION_TIMEOUT,
     NSAppleScriptExecutor,
     DISPLAY_OVERFLOW,
+    EXCEL_MASK_SCRIPT,
     EXCEL_NOT_RUNNING,
+    EXCEL_UNREACHABLE,
     EXECUTION_FAILED,
     INVALID_RESPONSE,
     PARTIAL_MERGE,
@@ -44,7 +47,6 @@ from tablemark.excel_table import (
     excel_table_selection_xml_metadata,
     parse_excel_table_result,
     read_selected_excel_table,
-    read_stable_selected_excel_table,
 )
 
 
@@ -104,7 +106,7 @@ class ExcelTableReadFailureClassificationTests(unittest.TestCase):
         # Execute the production AppleScript control flow with its Excel reads
         # replaced by deterministic inputs. No tell/application statement or
         # cell-reading handler remains, so this never contacts a running Excel.
-        start = EXCEL_TABLE_SCRIPT.index("        try\n            set workbookName")
+        start = EXCEL_TABLE_SCRIPT.index("        try\n            set selectionIdentity")
         end = EXCEL_TABLE_SCRIPT.index("\n    end tell\nend using terms from", start)
         body = EXCEL_TABLE_SCRIPT[start:end]
         read_start = body.index("            set compactValues")
@@ -117,21 +119,20 @@ class ExcelTableReadFailureClassificationTests(unittest.TestCase):
             '            set mergedAddresses to {}'
         )
         body = body[:read_start] + read_body + body[read_end:]
+        book = "Other.xlsx" if changed == "workbook" else "Book.xlsx"
+        sheet = "Other" if changed == "sheet" else "Sheet1"
+        address = "$C$1:$D$2" if changed == "address" else "$A$1:$B$2"
+        external = "row absolute true column absolute true reference style A1 external true"
         replacements = {
-            "set workbookName to name of selectedWorkbook as text": (
+            f"set selectionIdentity to get address selectedRange {external}": (
                 f"error number {capture_error}" if capture_error is not None
-                else 'set workbookName to "Book.xlsx"'
+                else 'set selectionIdentity to "[Book.xlsx]Sheet1!$A$1:$B$2"'
             ),
-            "set sheetName to name of selectedSheet as text": 'set sheetName to "Sheet1"',
-            "set selectionAddress to get address selectedRange row absolute true column absolute true reference style A1": 'set selectionAddress to "$A$1:$B$2"',
-            "set currentWorkbookName to name of active workbook as text": (
+            "set currentAreas to get areas of selection": "set currentAreas to " + ("{1, 2}" if changed == "areas" else "{1}"),
+            f"set currentIdentity to get address currentRange {external}": (
                 f"error number {verification_error}" if verification_error is not None
-                else 'set currentWorkbookName to "' + ("Other.xlsx" if changed == "workbook" else "Book.xlsx") + '"'
+                else f'set currentIdentity to "[{book}]{sheet}!{address}"'
             ),
-            "set currentSheetName to name of active sheet as text": 'set currentSheetName to "' + ("Other" if changed == "sheet" else "Sheet1") + '"',
-            "set currentRange to selection": 'set currentRange to "stub"',
-            "set currentAreas to get areas of currentRange": "set currentAreas to " + ("{1, 2}" if changed == "areas" else "{1}"),
-            "set currentAddress to get address currentRange row absolute true column absolute true reference style A1": 'set currentAddress to "' + ("$C$1:$D$2" if changed == "address" else "$A$1:$B$2") + '"',
             "count of rows of currentRange": "3" if changed == "rows" else "2",
             "count of columns of currentRange": "3" if changed == "columns" else "2",
         }
@@ -145,34 +146,29 @@ class ExcelTableReadFailureClassificationTests(unittest.TestCase):
             "set selectedRowCount to 2\nset selectedColumnCount to 2\n" + body
         )
 
-    def test_normal_read_retains_payload_and_two_snapshot_success(self):
-        payload = self._script_result()
-        executor = FakeExecutor([payload, payload])
-
-        selection = read_stable_selected_excel_table(executor)
-
+    def test_one_read_checks_the_identity_and_returns_the_first_payload(self):
+        executor = FakeExecutor([self._script_result()])
+        selection = read_selected_excel_table(executor)
         self.assertEqual(selection.values, ("H", "V", "A", "1"))
-        self.assertEqual(len(executor.sources), 2)
+        self.assertEqual(len(executor.sources), 1)
 
-    def test_failed_read_with_confirmed_identity_change_is_retryable(self):
+    def test_selection_change_never_switches_to_a_later_selection(self):
         for changed in ("workbook", "sheet", "address", "areas", "rows", "columns"):
-            with self.subTest(changed=changed):
-                payload = self._script_result(read_error=-2700, changed=changed)
-                self.assertEqual(payload, ["error", SELECTION_CHANGED])
-                stable = self._script_result()
-                executor = FakeExecutor([payload, stable, stable])
-
-                selection = read_stable_selected_excel_table(executor)
-
-                self.assertEqual(selection.values, ("H", "V", "A", "1"))
-                self.assertEqual(len(executor.sources), 3)
+            for failure in (None, -2700):
+                with self.subTest(changed=changed, failure=failure):
+                    payload = self._script_result(read_error=failure, changed=changed)
+                    self.assertEqual(payload, ["error", SELECTION_CHANGED])
+                    executor = FakeExecutor([payload, self._script_result()])
+                    with self.assertRaisesRegex(ExcelFormulaError, SELECTION_CHANGED):
+                        read_selected_excel_table(executor)
+                    self.assertEqual(len(executor.sources), 1)
 
     def test_failed_read_with_same_identity_fails_without_retry(self):
         payload = self._script_result(read_error=-2700)
         executor = FakeExecutor([payload])
 
         with self.assertRaisesRegex(ExcelFormulaError, EXECUTION_FAILED):
-            read_stable_selected_excel_table(executor)
+            read_selected_excel_table(executor)
 
         self.assertEqual(len(executor.sources), 1)
 
@@ -185,34 +181,53 @@ class ExcelTableReadFailureClassificationTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.assertEqual(self._script_result(**arguments), ["error", expected])
 
-    def test_automation_denial_and_timeout_remain_fatal_at_each_read_stage(self):
+    def test_automation_failures_remain_fatal_at_each_read_stage(self):
         for stage in ("capture_error", "read_error", "verification_error"):
-            for number, code in ((-1743, AUTOMATION_DENIED), (-1712, AUTOMATION_TIMEOUT)):
+            for number, code in ((-1743, AUTOMATION_DENIED), (-1712, AUTOMATION_TIMEOUT), (-600, EXCEL_UNREACHABLE)):
                 with self.subTest(stage=stage, code=code):
                     with self.assertRaisesRegex(ExcelFormulaError, code):
                         self._script_result(**{stage: number})
                     executor = FakeExecutor(error=ExcelFormulaError(code))
                     with self.assertRaisesRegex(ExcelFormulaError, code):
-                        read_stable_selected_excel_table(executor)
+                        read_selected_excel_table(executor)
                     self.assertEqual(len(executor.sources), 1)
 
-    def test_initial_timeout_does_not_report_a_missing_selection(self):
+    def test_initial_automation_failure_does_not_report_a_missing_selection(self):
         start = EXCEL_TABLE_SCRIPT.index("        try\n            with timeout")
-        end = EXCEL_TABLE_SCRIPT.index("        try\n            set workbookName", start)
+        end = EXCEL_TABLE_SCRIPT.index("        try\n            set selectionIdentity", start)
         body = EXCEL_TABLE_SCRIPT[start:end]
         # Do not contact Excel. Replace the entire probe including its Excel vocabulary.
-        guard = body[:body.index("with timeout")] + "error number -1712\n" + body[body.index("on error number"):]
-        with self.assertRaisesRegex(ExcelFormulaError, AUTOMATION_TIMEOUT):
-            NSAppleScriptExecutor().run(guard)
+        for number, code in ((-1712, AUTOMATION_TIMEOUT), (-600, EXCEL_UNREACHABLE)):
+            guard = body[:body.index("with timeout")] + f"error number {number}\n" + body[body.index("on error number"):]
+            with self.subTest(number=number), self.assertRaisesRegex(ExcelFormulaError, code):
+                NSAppleScriptExecutor().run(guard)
 
-    def test_repeated_failed_reads_with_changed_identity_stop_after_three(self):
+    def test_excel_request_fallbacks_cannot_hide_lost_contact(self):
+        # Run the native catch clauses in isolation, without contacting Excel.
+        for source, request in (
+            (EXCEL_MASK_SCRIPT, "if (get has formula of targetRange)"),
+            (EXCEL_MASK_SCRIPT, "return my compactFormulaMask("),
+            (EXCEL_MASK_SCRIPT, "set calculationMode to calculation"),
+            (_TOPOLOGY_HANDLER, "set selectedCount to evaluate"),
+            (EXCEL_TABLE_SCRIPT, "set rawValues to get value of targetRange"),
+            (EXCEL_TABLE_SCRIPT, "set rawHash to get value of cell i"),
+        ):
+            with self.subTest(request=request):
+                block = source.split(request, 1)[1].split("end try", 1)[0]
+                catch = block[block.index("on error"):].splitlines()[:2]
+                script = "try\nerror number -600\n" + "\n".join(catch) + "\nend try\nreturn \"fallback\""
+                with self.assertRaisesRegex(ExcelFormulaError, EXCEL_UNREACHABLE):
+                    NSAppleScriptExecutor().run(script)
+                self.assertEqual(NSAppleScriptExecutor().run(script.replace("number -600", "number -2700")), "fallback")
+
+    def test_changed_identity_stops_before_a_second_request(self):
         payload = self._script_result(read_error=-2700, changed="address")
         executor = FakeExecutor([payload, payload, payload])
 
         with self.assertRaisesRegex(ExcelFormulaError, SELECTION_CHANGED):
-            read_stable_selected_excel_table(executor)
+            read_selected_excel_table(executor)
 
-        self.assertEqual(len(executor.sources), 3)
+        self.assertEqual(len(executor.sources), 1)
 
 
 class ExcelTableReaderTests(unittest.TestCase):
@@ -394,37 +409,24 @@ class ExcelTableReaderTests(unittest.TestCase):
                 FakeExecutor(error=RuntimeError("PRIVATE_CELL_CONTENT"))
             )
 
-    def test_stable_reader_requires_two_equal_value_and_merge_snapshots(self):
-        old = table_payload(["H", "V", "A", "1"])
-        changed_value = table_payload(["H", "V", "A", "2"])
-        changed_merge = table_payload(
-            ["H", None, "A", "2"], merges=["$A$1:$B$1"]
-        )
+    def test_value_and_merge_metadata_come_from_one_request(self):
+        for data in (table_payload(["H", "V", "A", "1"]),
+                     table_payload(["H", None, "A", "2"], merges=["$A$1:$B$1"])):
+            executor = FakeExecutor([data])
+            self.assertEqual(read_selected_excel_table(executor), parse_excel_table_result(data))
+            self.assertEqual(len(executor.sources), 1)
 
-        for payloads, expected_reads in (
-            ([old, old], 2),
-            ([old, changed_value, changed_value], 3),
-            ([changed_value, changed_merge, changed_merge], 3),
-            ([["error", SELECTION_CHANGED], old, old], 3),
-        ):
-            with self.subTest(expected_reads=expected_reads, payloads=payloads):
-                executor = FakeExecutor(payloads)
-                selection = read_stable_selected_excel_table(executor)
-                self.assertEqual(len(executor.sources), expected_reads)
-                self.assertEqual(selection, parse_excel_table_result(payloads[-1]))
+    def test_cancel_before_or_after_native_request_skips_parsing(self):
+        for when, expected in (("before", 0), ("after", 1)):
+            executor = FakeExecutor([["malformed"]])
 
-    def test_three_different_snapshots_fail_closed(self):
-        executor = FakeExecutor(
-            [
-                table_payload(["H", "V", "A", "1"]),
-                table_payload(["H", "V", "A", "2"]),
-                table_payload(["H", "V", "A", "3"]),
-            ]
-        )
+            def check():
+                if when == "before" or executor.sources:
+                    raise ExcelFormulaError("clipboard_changed")
 
-        with self.assertRaisesRegex(ExcelFormulaError, SELECTION_CHANGED):
-            read_stable_selected_excel_table(executor)
-        self.assertEqual(len(executor.sources), 3)
+            with self.subTest(when=when), self.assertRaisesRegex(ExcelFormulaError, "clipboard_changed"):
+                read_selected_excel_table(executor, check_cancelled=check)
+            self.assertEqual(len(executor.sources), expected)
 
     def test_fatal_error_is_not_retried(self):
         for code in (EXCEL_NOT_RUNNING, DISPLAY_OVERFLOW):
@@ -432,7 +434,7 @@ class ExcelTableReaderTests(unittest.TestCase):
                 executor = FakeExecutor([["error", code]])
 
                 with self.assertRaisesRegex(ExcelFormulaError, code):
-                    read_stable_selected_excel_table(executor)
+                    read_selected_excel_table(executor)
                 self.assertEqual(len(executor.sources), 1)
 
 

@@ -14,6 +14,7 @@ if sys.platform == "darwin":
         NSPasteboardTypeString,
     )
 
+    from tablemark import clipboard
     from tablemark.app import TabledownApp
     from tablemark.web_clipboard import MAC_WEB_CUSTOM_TYPE, with_markdown
     from tablemark.clipboard import (
@@ -46,6 +47,108 @@ class MarkdownHtmlEncodingTests(unittest.TestCase):
                 self.assertEqual(update["markdown"].strip(), expected)
                 self.assertEqual(update["text"], update["markdown"])
                 self.assertTrue(HTML_TYPES.isdisjoint(update["drop_types"]))
+
+    def test_advertised_html_must_be_readable_before_replacing_the_board(self):
+        pb = Mock()
+        pb.types.return_value = ["public.html", "public.utf8-plain-text"]
+        pb.pasteboardItems.return_value = [pb]
+        pb.stringForType_.return_value = pb.dataForType_.return_value = None
+        with patch.object(clipboard, "NSPasteboard") as boards:
+            boards.generalPasteboard.return_value = pb
+            with self.assertRaises(clipboard.ClipboardReadError):
+                clipboard.read_clipboard()
+            with self.assertRaises(clipboard.ClipboardReadError):
+                write_clipboard(text="new", mark_generated=True)
+        pb.clearContents.assert_not_called()
+
+    def test_optional_third_party_format_refusal_does_not_block_the_verified_table(self):
+        with (patch.object(clipboard, "NSPasteboard") as boards,
+              patch.object(clipboard, "NSPasteboardItem") as items):
+            pb = boards.generalPasteboard.return_value
+            pb.types.return_value = ["public.html", "org.example.private", "org.example.allowed"]
+            pb.pasteboardItems.return_value = [pb]
+            pb.dataForType_.side_effect = lambda kind: kind.encode()
+            pb.changeCount.return_value = pb.clearContents.return_value = 9
+            pb.stringForType_.side_effect = lambda kind: "new" if kind in STRING_TYPES else "Tabledown"
+            item = items.alloc.return_value.init.return_value
+            for refusal in (False, ValueError("unsupported")):
+                def accept(data, kind):
+                    if kind != "org.example.private":
+                        return True
+                    if isinstance(refusal, Exception):
+                        raise refusal
+                    return refusal
+                item.setData_forType_.side_effect = accept
+                write_clipboard(text="new", mark_generated=True)
+                item.setData_forType_.assert_any_call(b"org.example.allowed", "org.example.allowed")
+            self.assertEqual(pb.writeObjects_.call_count, 2)
+
+    def test_plain_text_is_required_for_an_html_only_update_and_newer_copies_win(self):
+        with patch.object(clipboard, "NSPasteboard") as boards:
+            pb = boards.generalPasteboard.return_value
+            pb.types.return_value = ["public.utf8-plain-text"]
+            pb.pasteboardItems.return_value = [pb]
+            pb.dataForType_.return_value = None
+            with self.assertRaises(clipboard.ClipboardReadError):
+                write_clipboard(html="<table/>")
+            pb.clearContents.assert_not_called()
+            pb.changeCount.return_value = pb.clearContents.return_value = 9
+            pb.stringForType_.return_value = "<table/>"
+            pb.dataForType_.side_effect = [b"source", b"lost"]
+            with self.assertRaises(ClipboardWriteError):
+                write_clipboard(html="<table/>")
+            pb.dataForType_.side_effect = [b"source", b"newer"]
+            pb.changeCount.side_effect = [9, 10]
+            with self.assertRaises(ClipboardChangedError):
+                write_clipboard(html="<table/>")
+            self.assertEqual(pb.writeObjects_.call_count, 2)
+
+    def test_legacy_html_is_read_when_the_canonical_alias_is_missing(self):
+        with patch.object(clipboard, "NSPasteboard") as boards:
+            pb = boards.generalPasteboard.return_value
+            pb.types.return_value = [clipboard.LEGACY_HTML_TYPE]
+            pb.stringForType_.side_effect = lambda k: "<table/>" if k == clipboard.LEGACY_HTML_TYPE else None
+            self.assertEqual(clipboard.read_clipboard(), {"html": "<table/>"})
+
+    def test_automatic_write_prepares_html_and_text_before_clearing(self):
+        board = NSPasteboard.pasteboardWithUniqueName()
+        try:
+            html = "<table><tr><td>한글</td></tr></table>"
+            board.setString_forType_(html, "public.html")
+            board.setString_forType_("old", "public.utf8-plain-text")
+            generation = board.changeCount()
+            for field in ("setString_forType_", "setData_forType_"):
+                with (self.subTest(field=field),
+                      patch.object(clipboard, "NSPasteboard") as boards,
+                      patch.object(clipboard, "NSPasteboardItem") as items):
+                    boards.generalPasteboard.return_value = board
+                    item = items.alloc.return_value.init.return_value
+                    getattr(item, field).return_value = False
+                    with self.assertRaises(ClipboardWriteError):
+                        write_clipboard(text="new", mark_generated=True, expected_change_count=generation)
+                    self.assertEqual(board.changeCount(), generation)
+                    self.assertEqual(board.stringForType_("public.html"), html)
+                    self.assertEqual(board.stringForType_("public.utf8-plain-text"), "old")
+        finally:
+            board.releaseGlobally()
+
+    def test_automatic_write_readback_or_publication_failure_never_retries(self):
+        for fail in ("write", "text", "marker", "html"):
+            with self.subTest(fail=fail), patch.object(clipboard, "NSPasteboard") as boards:
+                pb = boards.generalPasteboard.return_value
+                pb.types.return_value = ["public.html"]
+                pb.pasteboardItems.return_value = [pb]
+                pb.dataForType_.side_effect = [b"original", b"missing" if fail == "html" else b"original"]
+                pb.stringForType_.side_effect = lambda k: (
+                    ("lost" if fail == "text" else "new") if k in STRING_TYPES
+                    else "missing" if fail == "marker" else "Tabledown"
+                )
+                pb.writeObjects_.return_value = fail != "write"
+                pb.changeCount.return_value = pb.clearContents.return_value = 4
+                with self.assertRaises(ClipboardWriteError):
+                    write_clipboard(text="new", mark_generated=True)
+                pb.clearContents.assert_called_once()
+                pb.writeObjects_.assert_called_once()
 
     def test_browser_markdown_keeps_original_html_and_native_formats(self):
         from tablemark.web_clipboard import MAC_WEB_CUSTOM_TYPE, with_markdown
@@ -253,10 +356,14 @@ class MarkdownHtmlEncodingTests(unittest.TestCase):
 
     @staticmethod
     def _mock_pasteboard():
-        data = {}
+        from tests.test_excel_formula_macos import FakePasteboard
+
         pasteboard = Mock()
+        data = pasteboard.values = {}
         pasteboard.changeCount.return_value = 17
-        pasteboard.clearContents.side_effect = data.clear
+        pasteboard.clearContents.side_effect = lambda: data.clear() or 17
+        pasteboard.writeObjects_.side_effect = lambda items: FakePasteboard.writeObjects_(pasteboard, items)
+        pasteboard.dataForType_.side_effect = data.get
 
         def write(value, pb_type):
             data[pb_type] = value
@@ -266,6 +373,15 @@ class MarkdownHtmlEncodingTests(unittest.TestCase):
         pasteboard.stringForType_.side_effect = data.get
         return pasteboard, data
 
+    def test_explicit_writer_returns_only_the_verified_generation(self):
+        pasteboard, _ = self._mock_pasteboard()
+        with patch.object(clipboard, "NSPasteboard") as boards:
+            boards.generalPasteboard.return_value = pasteboard
+            self.assertEqual(clipboard.write_text_only_clipboard("new", expected_change_count=17), 17)
+            pasteboard.changeCount.side_effect = [17, 17, 17, 18]
+            with self.assertRaises(ClipboardChangedError):
+                clipboard.write_text_only_clipboard("new", expected_change_count=17)
+
     def test_explicit_table_rechecks_generation_immediately_before_clear(self):
         pasteboard, _ = self._mock_pasteboard()
         pasteboard.changeCount.side_effect = [17, 18]
@@ -274,7 +390,7 @@ class MarkdownHtmlEncodingTests(unittest.TestCase):
             with self.assertRaisesRegex(ClipboardChangedError, "^clipboard_changed$"):
                 write_table_clipboard("new", "<table></table>", expected_change_count=17)
         pasteboard.clearContents.assert_not_called()
-        pasteboard.declareTypes_owner_.assert_not_called()
+        pasteboard.writeObjects_.assert_not_called()
         pasteboard.setString_forType_.assert_not_called()
 
     def test_explicit_table_reports_false_write_for_every_format_without_retry(self):
@@ -316,7 +432,7 @@ class MarkdownHtmlEncodingTests(unittest.TestCase):
 
     def test_explicit_table_hides_system_exception_contents_and_does_not_retry(self):
         for method in (
-            "changeCount", "clearContents", "declareTypes_owner_",
+            "changeCount", "clearContents", "writeObjects_",
             "setString_forType_", "stringForType_",
         ):
             with self.subTest(method=method):

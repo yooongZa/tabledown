@@ -7,6 +7,7 @@ from itertools import chain
 import re
 
 from .xml_lines import BoundedXmlLines
+from .flow_context import Flow, flow_xml
 
 
 MAX_FORMULA_CHARACTERS = 1_000_000
@@ -72,6 +73,7 @@ class ExcelFormulaSelection:
     cells: tuple[ExcelSelectionCell, ...]
     calculation_mode: str | None = None
     calculation_state: str | None = None
+    flow: Flow | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,9 @@ def formula_copy_notice_key(selection: ExcelFormulaSelection) -> str | None:
     incomplete = selection.calculation_state in _INCOMPLETE
     if any(not cell.references_complete for cell in selection.cells):
         return "partial_references_and_calculation" if incomplete else "partial_references"
+    if selection.flow and (selection.flow.issues or selection.flow.cycles
+                           or any(step.issues for step in selection.flow.steps)):
+        return "partial_flow_and_calculation" if incomplete else "partial_flow"
     return "calculation_incomplete" if incomplete else None
 
 
@@ -250,6 +255,15 @@ def _render_formula_xml(selection, shared, substitutions):
                         lines.element(3, "참조", {"ref": ids[_key(ref)]})
                 lines.close(2, "셀")
         lines.close(1, "행")
+    if selection.flow is not None:
+        try:
+            graph = flow_xml(selection.flow, selection.workbook, "Excel현재원시값", result_status,
+                             mode=selection.calculation_mode or "unknown", calc=state or "unavailable")
+        except ValueError as exc:
+            if str(exc) == "flow_size_limit":
+                raise FormulaXmlTooLargeError("flow_size_limit") from None
+            raise
+        lines.append(graph)
     lines.close(0, "표범위")
     return lines.render()
 

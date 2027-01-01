@@ -2,11 +2,12 @@
 from contextlib import contextmanager, nullcontext, suppress
 import ctypes
 import time
-from typing import Iterable
+from typing import Callable, Iterable
 
 import pywintypes
 import win32clipboard
 import win32con
+import win32gui
 
 from tablemark.converter.clipboard import is_excel_html
 from tablemark.web_clipboard import WINDOWS_WEB_CUSTOM_TYPE, with_markdown
@@ -39,30 +40,67 @@ class ClipboardChangedError(RuntimeError):
 
 
 class ClipboardReadError(OSError):
-    """A native read failed for a clipboard advertising HTML."""
+    """Could not open or read the clipboard before making any changes."""
 
 
 class ClipboardWriteError(OSError):
-    """An explicit export could not be verified."""
+    """A write failed or required formats could not be verified."""
 
 
 def clipboard_change_count() -> int:
     return int(ctypes.windll.user32.GetClipboardSequenceNumber())
 
 
+def _check_cancelled(is_cancelled):
+    if is_cancelled is not None and is_cancelled():
+        raise ClipboardChangedError("cancelled")
+
+
 @contextmanager
-def _open_clipboard(expected=None):
+def _open_clipboard(expected=None, *, writing=False, is_cancelled=None):
+    with _clipboard_window(writing, is_cancelled) as owner:
+        with _locked_clipboard(owner, expected, writing, is_cancelled):
+            yield
+
+
+@contextmanager
+def _clipboard_window(writing, is_cancelled):
+    # Two processes using OpenClipboard(NULL) can both succeed. One close
+    # then invalidates the other's read (1418). Give every transaction its
+    # own HWND on this thread, separate from the clipboard listener.
+    _check_cancelled(is_cancelled)
+    hwnd_message = -3
+    error = ClipboardWriteError if writing else ClipboardReadError
+    try:
+        owner = win32gui.CreateWindow("STATIC", "", 0, 0, 0, 0, 0, hwnd_message, 0, 0, None)
+    except pywintypes.error:
+        raise error("clipboard_owner_unavailable") from None
+    if not owner:
+        raise error("clipboard_owner_unavailable")
+    try:
+        yield owner
+    finally:
+        with suppress(pywintypes.error):
+            win32gui.DestroyWindow(owner)
+
+
+@contextmanager
+def _locked_clipboard(owner, expected, writing, is_cancelled):
     for attempt in range(20):
+        _check_cancelled(is_cancelled)
         try:
-            win32clipboard.OpenClipboard(None)
+            win32clipboard.OpenClipboard(owner)
             break
         except pywintypes.error:
             if attempt == 19:
+                if writing:
+                    raise ClipboardWriteError("clipboard_open_failed") from None
                 raise
             time.sleep(0.03)
     try:
         if expected is not None and clipboard_change_count() != expected:
             raise ClipboardChangedError("clipboard_changed")
+        _check_cancelled(is_cancelled)
         yield
     except BaseException:
         # A failed delayed read can also invalidate the thread's clipboard lock.
@@ -74,27 +112,25 @@ def _open_clipboard(expected=None):
 
 
 def read_clipboard() -> dict:
-    has_html = False
     try:
         with _open_clipboard():
             # Do not materialize delayed Excel data or replace the OLE owner.
             if any(win32clipboard.IsClipboardFormatAvailable(fmt) for fmt in EXCEL_FORMAT_IDS):
                 return {"native_excel": True}
             result = {"generated": True} if has_generated_marker(opened=True) else {}
-            has_html = win32clipboard.IsClipboardFormatAvailable(HTML_FORMAT_ID)
-            if has_html:
-                raw = win32clipboard.GetClipboardData(HTML_FORMAT_ID)
-                if is_excel_html(raw):
+            if win32clipboard.IsClipboardFormatAvailable(HTML_FORMAT_ID):
+                raw = _read_html(allow_empty=True)
+                if raw and is_excel_html(raw):
                     return {"native_excel": True}
-                if html := extract_cf_html(raw):
+                if raw and (html := extract_cf_html(raw)):
                     result["html"] = html
             if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
                 if text := win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT):
                     result["text"] = str(text)
             return result
+    except ClipboardReadError:
+        raise
     except pywintypes.error as exc:
-        if not has_html:
-            raise
         raise ClipboardReadError(f"{exc.funcname} (winerror={exc.winerror})") from exc
 
 
@@ -122,13 +158,46 @@ def _format_name(fmt: int) -> str:
         return str(fmt)
 
 
+def _read_html(*, allow_empty=False):
+    try:
+        data = win32clipboard.GetClipboardData(HTML_FORMAT_ID)
+    except pywintypes.error as exc:
+        raise ClipboardReadError(f"GetClipboardData (winerror={exc.winerror})") from exc
+    except TypeError:
+        raise ClipboardReadError("clipboard_html_unavailable") from None
+    if not isinstance(data, bytes) or (not data and not allow_empty):
+        raise ClipboardReadError("clipboard_html_unavailable")
+    return data
+
+
+def _read_text():
+    try:
+        data = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+    except (pywintypes.error, TypeError):
+        raise ClipboardReadError("clipboard_text_unavailable") from None
+    if not isinstance(data, str):
+        raise ClipboardReadError("clipboard_text_unavailable")
+    return data
+
+
+def _verify(fmt, payload):
+    actual = win32clipboard.GetClipboardData(fmt)
+    if isinstance(payload, bytes):
+        # Windows may pad the underlying memory block with zeros.
+        if isinstance(actual, bytes) and actual.startswith(payload) and not actual[len(payload):].strip(b"\0"):
+            return
+    elif actual == payload:
+        return
+    raise ClipboardWriteError("clipboard_write_failed")
+
+
 def write_clipboard(
     text: str | None = None, html: str | None = None, mark_generated: bool = False,
     drop_formats: Iterable[str] | None = None, *, expected_change_count: int | None = None,
-    markdown: str | None = None,
+    markdown: str | None = None, is_cancelled: Callable[[], bool] | None = None,
 ) -> None:
     drop = set(drop_formats or ())
-    with _open_clipboard(expected_change_count):
+    with _open_clipboard(expected_change_count, writing=True, is_cancelled=is_cancelled):
         updates = {}
         if text is not None:
             updates[win32con.CF_UNICODETEXT] = text
@@ -142,15 +211,27 @@ def write_clipboard(
             skip.update(TEXT_FORMATS)
 
         preserved = {}
+        if HTML_FORMAT_ID not in skip and win32clipboard.IsClipboardFormatAvailable(HTML_FORMAT_ID):
+            # Fetch delayed HTML before clearing, even if enumeration misses it.
+            preserved[HTML_FORMAT_ID] = _read_html()
+        if text is None and win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+            preserved[win32con.CF_UNICODETEXT] = _read_text()
         fmt = 0
         while fmt := win32clipboard.EnumClipboardFormats(fmt):
-            if fmt in skip or (drop and _format_name(fmt) in drop):
+            if fmt in skip or fmt in preserved or (drop and _format_name(fmt) in drop):
+                continue
+            if fmt == HTML_FORMAT_ID:
+                preserved[fmt] = _read_html()
+                continue
+            if fmt == win32con.CF_UNICODETEXT:
+                preserved[fmt] = _read_text()
                 continue
             with suppress(pywintypes.error, TypeError):
                 data = win32clipboard.GetClipboardData(fmt)
                 if isinstance(data, (str, bytes)):  # Native handles cannot survive EmptyClipboard.
                     preserved[fmt] = data
 
+        required = set(updates) | {HTML_FORMAT_ID, win32con.CF_UNICODETEXT}
         if markdown is not None:
             previous = preserved.get(WEB_CUSTOM_FORMAT_ID)
             if previous is None or isinstance(previous, bytes):
@@ -158,43 +239,65 @@ def write_clipboard(
                 if custom is not None:
                     preserved.pop(WEB_CUSTOM_FORMAT_ID, None)
                     preserved[WEB_CUSTOM_FORMAT_ID] = custom
+                    required.add(WEB_CUSTOM_FORMAT_ID)
 
-        win32clipboard.EmptyClipboard()
-        for fmt, data in preserved.items():
-            with suppress(pywintypes.error, TypeError):
-                win32clipboard.SetClipboardData(fmt, data)
-        for fmt, data in updates.items():
-            win32clipboard.SetClipboardData(fmt, data)
-
-
-def _write_export(text: str, extra: dict[int, bytes], expected_change_count: int | None) -> None:
-    """Verify all requested formats under the same lock. Never retry after EmptyClipboard."""
-    with _open_clipboard(expected_change_count):
+        # No read retries or rollback after EmptyClipboard. If an individual
+        # format fails, still offer the others once, including the marker.
+        formats = preserved | updates
+        _check_cancelled(is_cancelled)
         try:
             win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
-            for fmt, payload in extra.items():
-                win32clipboard.SetClipboardData(fmt, payload)
-            win32clipboard.SetClipboardData(GENERATED_FORMAT_ID, _MARKER_BYTES)
-            if win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT) != text:
+            failed = False
+            for fmt, data in formats.items():
+                try:
+                    win32clipboard.SetClipboardData(fmt, data)
+                except (pywintypes.error, TypeError):
+                    failed |= fmt in required
+            if failed:
                 raise ClipboardWriteError("clipboard_write_failed")
-            for fmt, payload in extra.items():
-                # Windows may pad the underlying memory block with zeros.
-                actual = win32clipboard.GetClipboardData(fmt)
-                if not actual.startswith(payload) or actual[len(payload):].strip(b"\0"):
-                    raise ClipboardWriteError("clipboard_write_failed")
-            if not _marker_matches(win32clipboard.GetClipboardData(GENERATED_FORMAT_ID)):
-                raise ClipboardWriteError("clipboard_write_failed")
+            for fmt in required.intersection(formats):
+                _verify(fmt, formats[fmt])
         except Exception:
             raise ClipboardWriteError("clipboard_write_failed") from None
 
 
-def write_text_only_clipboard(text: str, *, expected_change_count: int | None = None) -> None:
-    _write_export(text, {}, expected_change_count)
+def _write_export(text: str, extra: dict[int, bytes], expected_change_count, is_cancelled) -> int | None:
+    """Verify once under the lock. Only confirm a result we still own after close."""
+    with _clipboard_window(True, is_cancelled) as owner:
+        with _locked_clipboard(owner, expected_change_count, True, is_cancelled):
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
+                for fmt, payload in extra.items():
+                    win32clipboard.SetClipboardData(fmt, payload)
+                win32clipboard.SetClipboardData(GENERATED_FORMAT_ID, _MARKER_BYTES)
+                _verify(win32con.CF_UNICODETEXT, text)
+                for fmt, payload in extra.items():
+                    _verify(fmt, payload)
+                if not _marker_matches(win32clipboard.GetClipboardData(GENERATED_FORMAT_ID)):
+                    raise ClipboardWriteError("clipboard_write_failed")
+            except Exception:
+                raise ClipboardWriteError("clipboard_write_failed") from None
+        # Windows can add synthesized text formats (and advance the sequence)
+        # on CloseClipboard. Sample *before* checking our unique owner HWND.
+        # A later copy is then caught by the panel's own generation check.
+        generation = clipboard_change_count()
+        with suppress(pywintypes.error):
+            if win32clipboard.GetClipboardOwner() == owner:
+                return generation
+        return None
 
 
-def write_table_clipboard(text: str, html: str, *, expected_change_count: int | None = None) -> None:
+def write_text_only_clipboard(
+    text: str, *, expected_change_count: int | None = None, is_cancelled: Callable[[], bool] | None = None,
+) -> int | None:
+    return _write_export(text, {}, expected_change_count, is_cancelled)
+
+
+def write_table_clipboard(
+    text: str, html: str, *, expected_change_count: int | None = None, is_cancelled: Callable[[], bool] | None = None,
+) -> int | None:
     extra = {HTML_FORMAT_ID: build_cf_html(html)}
     if custom := with_markdown(text):
         extra[WEB_CUSTOM_FORMAT_ID] = custom
-    _write_export(text, extra, expected_change_count)
+    return _write_export(text, extra, expected_change_count, is_cancelled)

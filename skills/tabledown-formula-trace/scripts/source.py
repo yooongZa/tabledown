@@ -69,6 +69,11 @@ class Cell:
     # None for a workbook. XML lists only the source ranges exported for this cell.
     exported: tuple[Key, ...] | None = None
     reference_only: bool = False
+    # Explicitly exported slices of whole axes or filtered lookup ranges.
+    slices: dict[Key, tuple[Key, ...]] = field(default_factory=dict)
+    # Counts from a projected XML are historical evidence, never a new check.
+    prior_match: dict | None = None
+    prior_difference: str | None = None
 
 
 @dataclass
@@ -80,6 +85,13 @@ class Book:
     calc: list[dict] = field(default_factory=list)
     names: dict[tuple[str, str], str] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    hidden: set[str] = field(default_factory=set)
+    labels: dict[Key, tuple] = field(default_factory=dict)
+    # True denotes an Excel percent display, None an unresolved format.
+    # The stored value itself remains a fraction, never multiplied by 100.
+    percentages: dict[Key, bool | None] = field(default_factory=dict)
+    flow_roots: list[Key] = field(default_factory=list)
+    flow_flags: set[str] = field(default_factory=set)
 
     def sheet(self, name: str) -> str:
         if not name or len(name) > 255 or any(c in name for c in "[]:*/?\\"):
@@ -214,6 +226,17 @@ def _xml(raw: bytes, existing: Book | None) -> Book:
     if len(raw) > MAX_XML:
         raise ValueError("xml_size_limit")
     root = fromstring(raw, forbid_dtd=True)
+    if root.tag == "계산흐름":
+        from flow_export import import_flow
+        name = root.get("통합문서")
+        if not name or (existing and existing.name != name):
+            raise ValueError("workbook_mismatch")
+        book = existing or Book(name, "xml")
+        book.calc.append({"mode": root.get("계산모드", "unknown"),
+                          "state": root.get("계산상태", "unknown"),
+                          "status": root.get("계산결과상태", "freshness_unverified")})
+        import_flow(root, book)
+        return book
     if root.tag == "표":
         raise ValueError("display_values_only: use Tabledown formula XML or the workbook")
     if root.tag != "표범위" or root.get("형식버전") not in ("1", "2"):
@@ -275,6 +298,13 @@ def _xml(raw: bytes, existing: Book | None) -> Book:
         if refs and not el.get("수식"):
             raise ValueError("reference_without_formula")
         book.record((title, addr), _xml_cell(el, exported=tuple(refs)))
+    flows = root.findall("계산흐름")
+    if len(flows) > 1:
+        raise ValueError("duplicate_flow")
+    if flows:
+        from flow_export import import_flow
+        targets = {(title, a) for a, c in zip(selected, owners, strict=True) if c.get("수식")}
+        import_flow(flows[0], book, desktop_targets=targets)
     return book
 
 
@@ -295,5 +325,6 @@ def read(paths: list[Path]) -> Book:
         book.notes.append("calculation_incomplete")
     if len(paths) > 1:
         book.notes.append("multiple_xml_exports_not_one_snapshot")
-    book.notes.append("xml_reference_values_may_have_unexported_formulas")
+    if any(c.reference_only for c in book.cells.values()):
+        book.notes.append("xml_reference_values_may_have_unexported_formulas")
     return book

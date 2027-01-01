@@ -169,7 +169,8 @@ class FormulaProperties(unittest.TestCase):
         order = list(dict.fromkeys(n for refs in owners for n in refs))
         attempted = order[:budget]
 
-        def read(book, target, limit):
+        def read(book, target, limit, inputs=None):
+            self.assertIsNone(inputs)  # This exercises direct references without recursive tracing.
             n = int(target.address.split("$")[-1])
             if n in failures:
                 raise OSError("unreadable coordinate")

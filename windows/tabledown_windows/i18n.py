@@ -1,6 +1,7 @@
 """Windows tray messages and the language preference in settings.json."""
 import locale
 import os
+from tablemark.translations import FLOW_HELP_EN, FLOW_HELP_KO, FLOW_PARTIAL, FLOW_PARTIAL_CALC
 
 from tablemark.translations import DEFAULT_LANGUAGE, EXCEL_FOREGROUND, FILL_HELP_EN, FILL_HELP_KO, SUPPORTED_LANGUAGES, catalog, match_language
 from .settings import load_settings, save_setting
@@ -8,6 +9,10 @@ from .settings import load_settings, save_setting
 LANGUAGE_KEY = "language"
 
 TRANSLATIONS, t = catalog({
+    "copy.pending_title": ("Tabledown  ·  복사 중…", "Tabledown  ·  Copying…"),
+    "copy.ready_title": ("Tabledown  ·  복사 완료", "Tabledown  ·  Copied"),
+    "copy.pending": ("복사가 끝나면 Ctrl+V로 붙여넣으세요.",
+                     "Wait until the copy finishes, then press Ctrl+V."),
     "table_export.success": ("선택한 표의 표시값·병합 구조를 XML로 복사했습니다.",
                              "Copied the selected table’s displayed values and merge structure as XML."),
     "markdown_export.success": ("선택한 표를 마크다운으로 복사했습니다.", "Copied the selection as Markdown."),
@@ -52,12 +57,10 @@ TRANSLATIONS, t = catalog({
                                             "A narrow column displays a number or date as ###. Widen the Excel column and copy again."),
     "table_export.error.no_table": ("제목 행과 데이터 행을 함께 선택하세요.",
                                     "Select both a header row and data rows."),
-    "menu.copy_excel_formulas": ("셀 값·수식·참조를 XML로 복사",
-                                 "Copy cell values, formulas, and references as XML"),
-    "menu.copy_excel_formulas_ai": ("AI용 간결 복사", "Copy compact XML for AI"),
-    "formula_export.success": ("셀 값·수식·참조를 XML로 복사했습니다.",
-                               "Copied cell values, formulas, and references as XML."),
-    "formula_export.success.ai": ("AI용 간결 XML로 복사했습니다.", "Copied compact XML for AI."),
+    "formula_export.success": ("수식과 계산 근거를 XML로 복사했습니다.\n공유 전 선택 범위 밖과 숨긴 시트의 값도 확인하세요.",
+                               "Copied formulas and inputs as XML. Check for data outside the selection and on hidden sheets before sharing."),
+    "formula_export.success.partial_flow": FLOW_PARTIAL,
+    "formula_export.success.partial_flow_and_calculation": FLOW_PARTIAL_CALC,
     "formula_export.success.partial_references": ("수식과 현재 결과를 복사했습니다. 일부 참조값을 가져오지 못한 부분은 복사한 내용에 표시했습니다.",
                                                   "Copied the formulas and current results. Missing referenced values are marked in the copied content."),
     "formula_export.success.calculation_incomplete": ("수식과 현재 결과를 복사했습니다. Excel이 계산 중이어서 결과가 달라질 수 있습니다. 최신 결과가 필요하면 계산이 끝난 뒤 다시 복사하세요.",
@@ -98,30 +101,23 @@ TRANSLATIONS, t = catalog({
     "welcome.intro": ("Tabledown 이 작업 표시줄 알림 영역(트레이)에서 실행 중입니다 — 표 모양 아이콘을 찾아보세요.",
                       "Tabledown is running in your notification area (system tray) — look for the table icon."),
     "help.message": (
-        "Excel ↔ Markdown 표 변환기\n\n"
-        f"그룹·분류 빈칸 채우기: {FILL_HELP_KO}\n\n"
-        "Excel에서 일반 복사와 잘라내기는 그대로 사용하세요. Markdown 표가 필요하면 범위 하나를 선택한 뒤 Ctrl+C 없이 트레이의 ‘마크다운 복사’를 누르세요. 셀에 표시된 값과 줄바꿈을 담은 표를 Ctrl+V로 붙여넣을 수 있습니다.\n\n"
-        "자동 변환을 켜면 Google Sheets나 웹에서 복사한 표는 Markdown으로, Markdown 표는 Excel에서 붙여넣을 수 있는 셀로 변환합니다.\n\n"
-        "일반 XML: Excel에서 제목 행과 데이터를 선택하고 ‘XML 변환 복사’ 또는 Ctrl+Alt+X를 누릅니다. 표시값·빈칸·병합 계층·출처를 담으며 먼저 복사할 필요가 없습니다.\n"
-        "Excel 수식이 포함된 한 영역을 선택한 뒤 트레이 메뉴의\n"
-        "‘셀 값·수식·참조를 XML로 복사’ 를 누르거나 Ctrl+Alt+E 를 누르면 모든 셀의 주소·값 타입·원시값·계산 상태·A1/R1C1 수식과 직접 A1 참조값이 셀 그리드 XML로 복사됩니다. 병합 계층·표시 서식은 포함하지 않으며 XML에 그 제한을 표시합니다.\n"
-        "‘AI용 간결 복사’는 제목·항목명을 함께 선택하면 추정한 맥락을 표시하고, 같은 참조범위의 값은 한 번만 기록해 수식에 연결합니다.\n"
-        "XML을 읽는 동안 다른 내용을 복사하면 새 클립보드를 보호하기 위해 XML 쓰기를 취소합니다.\n\n"
-        "트레이 메뉴의 ‘Tabledown 사용’ 체크 표시가 현재 상태입니다.\n"
-        "아이콘에 사선이 그어져 있으면 변환이 꺼져 있는 상태입니다.\n"
-        "단축키 Ctrl+Alt+T 로 변환을 켜고 끌 수 있습니다.",
-        "Excel ↔ Markdown table converter\n\n"
-        f"Fill group and category blanks: {FILL_HELP_EN}\n\n"
-        "Use normal copy and cut in Excel as usual. For Markdown, select one range and choose Copy Markdown from the tray without pressing Ctrl+C. Press Ctrl+V to paste the displayed values and line breaks.\n\n"
-        "Automatic conversion turns copied tables from Google Sheets and the web into Markdown and lets you paste copied Markdown tables into Excel cells.\n\n"
-        "General XML: select headers and data in Excel, then choose Copy as XML or press Ctrl+Alt+X. It includes displayed values, blanks, merges and source metadata. No prior clipboard copy is needed.\n"
-        "Select one formula range in Excel, then click ‘Copy cell values, formulas, and references as XML’\n"
-        "in the tray menu or press Ctrl+Alt+E to copy every cell address, value type, raw value, calculation state, A1/R1C1 formula, and direct A1 reference value as cell-grid XML. The XML explicitly says that merge hierarchy and display formatting are not included.\n"
-        "For ‘Copy compact XML for AI’, include headers and item names to add inferred context; identical reference ranges are written once and linked to each formula.\n"
-        "If you copy something else while Excel is being read, Tabledown cancels the XML write to protect the newer clipboard content.\n\n"
-        "The checkmark next to 'Use Tabledown' in the tray menu shows the current state.\n"
-        "A slash through the tray icon means conversion is off.\n"
-        "The global shortcut Ctrl+Alt+T toggles conversion on and off.",
+        "Excel에서 한 범위를 선택하고 Ctrl+C 없이 트레이 메뉴에서 복사하세요.\n\n"
+        "• 마크다운 복사로 표시값과 줄바꿈을 노트에 옮깁니다.\n"
+        "• XML 변환 복사(Ctrl+Alt+X)는 표시값, 빈칸, 병합 구조와 출처를 담습니다.\n"
+        "• 수식과 계산 근거를 XML로 복사(Ctrl+Alt+E)는 현재 값, 수식, 직접 참조값과 계산 상태를 담습니다. "
+        f"{FLOW_HELP_KO}\n\n"
+        "완료 후 XML 전체를 붙여넣으세요. 복사 중 새 클립보드 내용은 보호됩니다.\n\n"
+        f"그룹·분류 빈칸 채우기\n{FILL_HELP_KO}\n\n"
+        "Google Sheets·웹 표와 Markdown 사이의 자동 변환은 ‘Tabledown 사용’(Ctrl+Alt+T)으로 켜고 끕니다. 사선 아이콘은 일시정지 상태입니다.",
+        "Select a single Excel range and use the tray menu without pressing Ctrl+C.\n\n"
+        "• Copy Markdown preserves displayed values and line breaks.\n"
+        "• Copy as XML (Ctrl+Alt+X) includes displayed values, blanks, merges and source addresses.\n"
+        "• Copy formulas and inputs as XML (Ctrl+Alt+E) includes current values, formulas, direct inputs and calculation status. "
+        f"{FLOW_HELP_EN}\n\n"
+        "Paste the full XML when copying finishes. A newer copy cancels the export.\n\n"
+        f"Fill group and category blanks\n{FILL_HELP_EN}\n\n"
+        "Use Tabledown (Ctrl+Alt+T) toggles conversion between Markdown and tables from Google Sheets or the web. "
+        "A slash on the icon means conversion is paused.",
     ),
 })
 

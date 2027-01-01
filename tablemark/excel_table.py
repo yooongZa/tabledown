@@ -6,17 +6,19 @@ from html import escape
 import re
 
 from .converter.clipboard import markdown_paste_block
-from .converter.formula_export import MAX_SNAPSHOT_READS, MAX_VALUE_CHARACTERS, MAX_XML_BYTES
-from .converter.html_to_md import forward_fill_key_columns, html_table_to_markdown
+from .converter.formula_export import MAX_VALUE_CHARACTERS, MAX_XML_BYTES
+from .converter.html_to_md import displayed_values_to_markdown, forward_fill_key_columns, html_table_to_markdown
 from .converter.table_xml import TableXmlMetadata, TableXmlTitle, TableXmlTooLargeError, model_to_xml
 from .excel_formula import (
-    DISPLAY_OVERFLOW, EXECUTION_FAILED, MAX_SELECTION_CELLS, PARTIAL_MERGE, TOO_MUCH_TEXT,
-    ExcelFormulaExecutor as ExcelTableExecutor, _A1, _FLATTEN_ITEMS_HANDLER, _JOIN_HANDLER, _TELL,
-    _cell_address, _failure, _guard, _read_snapshot, _rectangle_bounds, _require, _response, _script,
-    _selection_header, _selection_range, _sequence, _stable_snapshot, _verify_selection,
+    DISPLAY_OVERFLOW, EXECUTION_FAILED, MAX_SELECTION_CELLS, PARTIAL_MERGE, SELECTION_CHANGED, TOO_MUCH_TEXT,
+    ExcelFormulaExecutor as ExcelTableExecutor, _A1, _AUTOMATION_ERROR, _FLATTEN_ITEMS_HANDLER, _JOIN_HANDLER, _TELL,
+    _cell_address, _external_address, _failure, _guard, _read_snapshot, _rectangle_bounds, _require, _response, _script,
+    _selection_header, _selection_range, _sequence,
 )
 
 TABLE_RESULT_STATUS = "ok_table_v1"
+_DISPLAY_STATUS = "ok_table_v2"
+_GRID_MIN_CELLS = 64
 _VALUE_DELIMITER = "\ue000"
 _VALUE_ESCAPE = "\ue001"
 MAX_TABLE_SELECTION_CELLS = MAX_SELECTION_CELLS
@@ -68,8 +70,88 @@ on isAllHashes(candidate)
     return true
 end isAllHashes
 
+on gridHashIndexes(displayed, expectedCount)
+    set hashIndexes to {{}}
+    set offsetIndex to 0
+    repeat with rowRef in displayed
+        set rowValues to contents of rowRef
+        if (class of rowValues) is not list then error number -2700
+        if (my joinTexts(rowValues, "")) contains "#" then
+            repeat with v in rowValues
+                set offsetIndex to offsetIndex + 1
+                if my isAllHashes(contents of v) then set end of hashIndexes to offsetIndex
+            end repeat
+        else
+            set offsetIndex to offsetIndex + (count rowValues)
+        end if
+    end repeat
+    if offsetIndex is not expectedCount then error number -2700
+    return hashIndexes
+end gridHashIndexes
+
+on literalHashes(targetRange, expectedCount, hashCandidateIndexes, gridRows)
+    set rawBatch to {{}}
+    set useGrid to false
+    try
+        {_TELL} to set rawValues to get value of targetRange
+        if gridRows > 0 and (class of rawValues) is list and (count rawValues) is gridRows then
+            set gridColumns to expectedCount div gridRows
+            set useGrid to (gridColumns * gridRows is expectedCount)
+            repeat with rawRow in rawValues
+                if (class of rawRow) is not list or (count rawRow) is not gridColumns then
+                    set useGrid to false
+                    exit repeat
+                end if
+            end repeat
+        end if
+        if not useGrid then set rawBatch to my flatItems(rawValues)
+    on error number errorNumber
+        {_AUTOMATION_ERROR}
+        set useGrid to false
+    end try
+    set completeBatch to (useGrid or (count of rawBatch) is expectedCount)
+    if not completeBatch then
+        if (count of hashCandidateIndexes) > {MAX_HASH_LITERAL_FALLBACK_CELLS} then return missing value
+    end if
+    set checkedValues to {{}}
+    repeat with indexRef in hashCandidateIndexes
+        set i to contents of indexRef
+        if useGrid then
+            set r to ((i - 1) div gridColumns) + 1
+            set c to ((i - 1) mod gridColumns) + 1
+            set rawHash to contents of item c of item r of rawValues
+        else if completeBatch then
+            set rawHash to contents of item i of rawBatch
+        else
+            try
+                {_TELL} to set rawHash to get value of cell i of targetRange
+            on error number errorNumber
+                {_AUTOMATION_ERROR}
+                return missing value
+            end try
+        end if
+        if class of rawHash is not text or not my isAllHashes(rawHash) then return missing value
+        set end of checkedValues to {{i as text, rawHash}}
+    end repeat
+    return checkedValues
+end literalHashes
+
 on taggedRangeValues(targetRange, expectedCount)
     {_TELL} to set displayed to get string value of targetRange
+    -- Keep Excel's array intact instead of indexing, escaping and joining
+    -- thousands of strings in AppleScript. Hash candidates need the raw check.
+    if expectedCount ≥ {_GRID_MIN_CELLS} and (class of displayed) is list then
+        set joinedText to my joinTexts(displayed, "")
+        if joinedText contains "#" then
+            set indexes to my gridHashIndexes(displayed, expectedCount)
+            if indexes is not {{}} then
+                set verified to my literalHashes(targetRange, expectedCount, indexes, count displayed)
+                if verified is missing value then return {{false, "", {{}}}}
+                return {{true, "checked_grid", {{displayed, verified}}, length of joinedText}}
+            end if
+        end if
+        return {{true, "grid", displayed, length of joinedText}}
+    end if
     set valuesIn to my flatItems(displayed)
     if count of valuesIn is not expectedCount then error number -2700
     set valueKinds to ""
@@ -88,59 +170,94 @@ on taggedRangeValues(targetRange, expectedCount)
         end if
     end repeat
     if hashCandidateIndexes is not {{}} then
-        set rawBatch to {{}}
-        try
-            {_TELL} to set rawValues to get value of targetRange
-            set rawBatch to my flatItems(rawValues)
-        end try
-        set completeBatch to ((count of rawBatch) is expectedCount)
-        if not completeBatch then
-            if (count of hashCandidateIndexes) > {MAX_HASH_LITERAL_FALLBACK_CELLS} then return {{false, "", {{}}}}
-        end if
-        repeat with indexRef in hashCandidateIndexes
-            set i to contents of indexRef
-            if completeBatch then
-                set rawHash to contents of item i of rawBatch
-            else
-                try
-                    {_TELL} to set rawHash to get value of cell i of targetRange
-                on error
-                    return {{false, "", {{}}}}
-                end try
-            end if
-            if class of rawHash is not text or rawHash is not (contents of item i of valueTexts) then return {{false, "", {{}}}}
+        set verified to my literalHashes(targetRange, expectedCount, hashCandidateIndexes, 0)
+        if verified is missing value then return {{false, "", {{}}}}
+        repeat with v in verified
+            set i to item 1 of v as integer
+            if (item 2 of v as text) is not (contents of item i of valueTexts) then return {{false, "", {{}}}}
         end repeat
     end if
     return {{true, valueKinds, valueTexts}}
 end taggedRangeValues'''
 
+_MERGE_HANDLERS = f'''on unmergedInterior(targetRange, nr, nc)
+    -- Use the original, pinned range. A resized range starting inside a
+    -- merge can shift. Excel can also clip merges at the selection boundary,
+    -- so a negative result only lets us skip checking the interior.
+    if nr * nc < 256 or nr < 4 or nc < 4 then return false
+    try
+        {_TELL} to set markup to get XML value targetRange
+        if (class of markup) is not text then return false
+        set expectedSize to "<Table ss:ExpandedColumnCount=" & quote & (nc as text) & quote & " ss:ExpandedRowCount=" & quote & (nr as text) & quote
+        set bookTag to "<Workbook xmlns=" & quote & "urn:schemas-microsoft-com:office:spreadsheet" & quote
+        if markup does not contain bookTag or markup does not contain expectedSize then return false
+        if markup does not contain "</Table>" or markup does not contain "</Workbook>" then return false
+        return markup does not contain "MergeAcross" and markup does not contain "MergeDown"
+    on error number errorNumber
+        {_AUTOMATION_ERROR}
+        return false
+    end try
+end unmergedInterior
+
+on mergeAddresses(selectedRange, selectedCellCount)
+    {_TELL}
+        set rawMergeAreas to get merge area of every cell of selectedRange
+        set rawMergeAddresses to get address of every item of rawMergeAreas {_A1}
+    end tell
+    if selectedCellCount is 1 and (class of rawMergeAddresses) is text then set rawMergeAddresses to {{rawMergeAddresses}}
+    if count of rawMergeAddresses is not selectedCellCount then error number -2700
+    set mergedAddresses to {{}}
+    repeat with addrRef in rawMergeAddresses
+        set addr to contents of addrRef
+        if class of addr is not text then error number -2700
+        if addr contains ":" then set end of mergedAddresses to addr
+    end repeat
+    return mergedAddresses
+end mergeAddresses'''
+
 _TABLE_READ = f'''set compactValues to my taggedRangeValues(selectedRange, selectedCellCount)
 if item 1 of compactValues is false then {_failure(DISPLAY_OVERFLOW)}
 set valueKinds to item 2 of compactValues
 set valueTexts to item 3 of compactValues
-set totalSize to 0
-repeat with itemRef in valueTexts
-    set totalSize to totalSize + (length of (contents of itemRef))
-end repeat
-if totalSize > {MAX_VALUE_CHARACTERS} then {_failure(TOO_MUCH_TEXT)}
-set valueBlob to my joinValueTexts(valueTexts)
--- A mixed range reports merge cells = false. Read all merge addresses in two events.
-set rawMergeAreas to get merge area of every cell of selectedRange
-set rawMergeAddresses to get address of every item of rawMergeAreas {_A1}
-if count of rawMergeAddresses is not selectedCellCount then error number -2700
-set mergedAddresses to {{}}
-repeat with addrRef in rawMergeAddresses
-    set addr to contents of addrRef
-    if class of addr is not text then error number -2700
-    if addr contains ":" then set end of mergedAddresses to addr
-end repeat'''
+if valueKinds is "grid" or valueKinds is "checked_grid" then
+    if item 4 of compactValues > {MAX_VALUE_CHARACTERS} then {_failure(TOO_MUCH_TEXT)}
+    set valueBlob to valueTexts
+else
+    set totalSize to 0
+    repeat with itemRef in valueTexts
+        set totalSize to totalSize + (length of (contents of itemRef))
+    end repeat
+    if totalSize > {MAX_VALUE_CHARACTERS} then {_failure(TOO_MUCH_TEXT)}
+    set valueBlob to my joinValueTexts(valueTexts)
+end if
+if my unmergedInterior(selectedRange, selectedRowCount, selectedColumnCount) then
+    set mergedAddresses to my mergeAddresses(row 1 of selectedRange, selectedColumnCount)
+    set mergedAddresses to mergedAddresses & my mergeAddresses(row selectedRowCount of selectedRange, selectedColumnCount)
+    set mergedAddresses to mergedAddresses & my mergeAddresses(column 1 of selectedRange, selectedRowCount)
+    set mergedAddresses to mergedAddresses & my mergeAddresses(column selectedColumnCount of selectedRange, selectedRowCount)
+else
+    set mergedAddresses to my mergeAddresses(selectedRange, selectedCellCount)
+end if'''
 
-EXCEL_TABLE_SCRIPT = _script(_TABLE_HANDLERS, f'''{_selection_header(table=True)}
+_CHANGED = _failure(SELECTION_CHANGED)
+_VERIFY_DISPLAY = _guard(f'''set currentAreas to get areas of selection
+if (count of currentAreas) is not 1 then {_CHANGED}
+set currentRange to contents of item 1 of currentAreas
+set currentIdentity to get address currentRange {_A1} external true
+considering case
+    if currentIdentity is not selectionIdentity then {_CHANGED}
+end considering
+if (count of rows of currentRange) is not selectedRowCount then {_CHANGED}
+if (count of columns of currentRange) is not selectedColumnCount then {_CHANGED}''',
+    f"if readFailed then {_failure(EXECUTION_FAILED)}\n{_CHANGED}")
+
+_TABLE_BODY = f'''{_selection_header(table=True)}
 set readFailed to false
 {_guard(_TABLE_READ, "set readFailed to true")}
-{_verify_selection()}
+{_VERIFY_DISPLAY}
 if readFailed then {_failure(EXECUTION_FAILED)}
-return {{"{TABLE_RESULT_STATUS}", workbookName, sheetName, selectionAddress, selectedRowCount as text, selectedColumnCount as text, valueKinds, valueBlob, mergedAddresses}}''')
+return {{"{_DISPLAY_STATUS}", selectionIdentity, selectedRowCount as text, selectedColumnCount as text, valueKinds, valueBlob, mergedAddresses}}'''
+EXCEL_TABLE_SCRIPT = _script(_TABLE_HANDLERS + "\n" + _MERGE_HANDLERS, _TABLE_BODY)
 
 
 def _merged_cells(rect, addresses):
@@ -156,16 +273,39 @@ def _merged_cells(rect, addresses):
 
 
 def parse_excel_table_result(payload: object) -> ExcelTableSelection:
-    _response(payload, TABLE_RESULT_STATUS, 9)
+    current = bool(_sequence(payload)) and payload[0] == _DISPLAY_STATUS
+    if current:
+        _response(payload, _DISPLAY_STATUS, 7)
+        book, sheet, address = _external_address(payload[1])
+        payload = [_DISPLAY_STATUS, book, sheet, address, *payload[2:]]
+    else:
+        _response(payload, TABLE_RESULT_STATUS, 9)
     rect = _selection_range(payload)
     count = rect.row_count * rect.column_count
     kinds, blob, raw_merges = payload[6:]
-    _require(isinstance(kinds, str) and len(kinds) == count and set(kinds) <= {"b", "v"})
-    _require(isinstance(blob, str))
-    texts = _decode_value_blob(blob, count)
-    _require(all(kind != "b" or text == "" for kind, text in zip(kinds, texts)))
+    if current and kinds in ("grid", "checked_grid"):
+        checked = ()
+        if kinds == "checked_grid":
+            blob, checked = _sequence(blob, 2)
+            _require(_sequence(checked) and len(checked) <= count)
+        rows = _sequence(blob, rect.row_count)
+        texts = [v for row in rows for v in _sequence(row, rect.column_count)]
+        _require(all(isinstance(v, str) for v in texts))
+        # Every hash-only display needs matching raw text at the same cell.
+        literals = [(str(i), v) for i, v in enumerate(texts, 1) if v and not v.strip("#")]
+        if checked:
+            _require([tuple(_sequence(pair, 2)) for pair in checked] == literals, DISPLAY_OVERFLOW)
+        else:
+            _require(not literals)
+        values = tuple(v or None for v in texts)
+    else:
+        # Existing approved scripts return the escaped v1 representation.
+        _require(isinstance(kinds, str) and len(kinds) == count and set(kinds) <= {"b", "v"})
+        _require(isinstance(blob, str))
+        texts = _decode_value_blob(blob, count)
+        _require(all(kind != "b" or text == "" for kind, text in zip(kinds, texts)))
+        values = tuple(text if kind == "v" else None for kind, text in zip(kinds, texts))
     _require(sum(map(len, texts)) <= MAX_VALUE_CHARACTERS, TOO_MUCH_TEXT)
-    values = tuple(text if kind == "v" else None for kind, text in zip(kinds, texts))
     # Excel repeats each merge address for every cell it covers.
     _require(all(isinstance(address, str) for address in _sequence(raw_merges)))
     merges = {}
@@ -188,12 +328,11 @@ def _decode_value_blob(blob, expected_count):
     return texts
 
 
-def read_selected_excel_table(executor: ExcelTableExecutor | None = None) -> ExcelTableSelection:
-    return _read_snapshot(executor, lambda run: parse_excel_table_result(run(EXCEL_TABLE_SCRIPT)))
-
-
-def read_stable_selected_excel_table(executor=None, *, max_reads=MAX_SNAPSHOT_READS) -> ExcelTableSelection:
-    return _stable_snapshot(lambda: read_selected_excel_table(executor), max_reads)
+def read_selected_excel_table(executor: ExcelTableExecutor | None = None, *, check_cancelled=None) -> ExcelTableSelection:
+    """Read values and merges once. The script verifies the selection before returning."""
+    return _read_snapshot(
+        executor, lambda run: parse_excel_table_result(run(lambda: EXCEL_TABLE_SCRIPT, "table")), check_cancelled,
+    )
 
 
 class _Layout:
@@ -229,10 +368,14 @@ def excel_table_selection_to_markdown(
     max_bytes: int = MAX_XML_BYTES,
 ) -> tuple[str, str]:
     """Prepare text and Excel HTML within the combined clipboard budget."""
-    table = excel_table_selection_to_html(selection)
-    markdown = markdown_paste_block(html_table_to_markdown(
-        table, fill_merged_headers=fill_blanks, preserve_layout=True,
-    ))
+    if selection.merge_areas or len(selection.values) < _GRID_MIN_CELLS:
+        text = html_table_to_markdown(
+            excel_table_selection_to_html(selection), fill_merged_headers=fill_blanks, preserve_layout=True,
+        )
+    else:
+        layout = _Layout(selection)
+        text = displayed_values_to_markdown(selection.values, layout.rect.column_count, fill_blanks)
+    markdown = markdown_paste_block(text)
     prefix = '<html><head><meta charset="utf-8"><style>td{white-space:pre-wrap}</style></head><body>'
     suffix = '</body></html>'
     # Windows CF_HTML adds its own document and fragment boundaries.

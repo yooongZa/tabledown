@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -20,13 +21,22 @@ if sys.platform == "darwin":
     from tests import test_excel_formula_macos as fixtures
 
 
+def _simulate_constant_error_flags(handler, reference, flags):
+    """Simulate Excel's qualified ISERROR read, leaving the actual dispatch intact."""
+    address = "get address targetRange " + excel._A1 + (" external true" if reference else "")
+    return (handler.replace(address, '"Mock!$A$1"')
+            .replace('evaluate name ("ISERROR(" & testAddress & ")")', flags))
+
+
 @unittest.skipUnless(sys.platform == "darwin", "macOS pasteboard and Apple Events")
 class MacProperties(unittest.TestCase):
     @unittest.skipUnless(Path("/Applications/Microsoft Excel.app").exists(), "Excel terminology required")
     def test_cross_sheet_empty_string_and_error_keep_other_values(self):
         # Reproduce a result sheet with 2, 1, 3, blank at the same addresses as
         # the other sheet's 2400, 9600, #NAME?, 1200. Simulate only native reads.
-        handler = excel._tagged_value_handlers(reference=True)
+        handler = _simulate_constant_error_flags(
+            excel._tagged_value_handlers(reference=True), True, "{false, false, true, false, false, false}"
+        )
         handler = (handler.replace(
             excel._TELL + " to set rawValue to get value2 of targetRange",
             'set rawValue to {{2400}, {9600}, {""}, {1200}, {""}, {""}}',
@@ -47,6 +57,27 @@ class MacProperties(unittest.TestCase):
             ["number", "1200"], ["blank", ""], ["text", ""],
         ])
 
+    @unittest.skipUnless(Path("/Applications/Microsoft Excel.app").exists(), "Excel terminology required")
+    def test_constant_errors_are_separate_from_blank_and_formula_empty_strings(self):
+        for reference in (True, False):
+            handler = _simulate_constant_error_flags(
+                excel._tagged_value_handlers(reference=reference), reference, "{true, false, false}"
+            )
+            handler = (handler.replace(excel._TELL, "tell me")
+                       .replace("get value2 of every cell of targetRange", '{"", "", ""}')
+                       .replace("get value2 of targetRange", '{"", "", ""}')
+                       .replace("get value2 of cell i of targetRange", '""')
+                       .replace("get has formula of every cell of targetRange", "{false, false, true}")
+                       .replace("get has formula of cell i of targetRange", "(i is 3)"))
+            error_fn = "excelReferenceErrorText" if reference else "excelErrorText"
+            call = "taggedReferenceValues" if reference else "taggedRangeValues"
+            handler = handler[:handler.index("    try")] + '    return "#N/A"\n' + handler[handler.index("end " + error_fn):]
+            script = ('using terms from application "Microsoft Excel"\n' + excel._FLATTEN_ITEMS_HANDLER
+                      + "\n" + handler + "\nreturn my " + call + "(missing value, 3)\nend using terms from")
+            self.assertEqual(excel.NSAppleScriptExecutor().run(script), [
+                ["error", "#N/A"], ["blank", ""], ["text", ""],
+            ])
+
     @given(
         st.text(alphabet="abc 한글🙂日本語", min_size=1, max_size=32),
         st.booleans(),
@@ -66,7 +97,7 @@ class MacProperties(unittest.TestCase):
                 generation = int(pb.changeCount())
                 if as_table:
                     html = TabledownApp._converted_clipboard(None, {"text": md})["html"]
-                    clipboard.write_table_clipboard(md, html, expected_change_count=generation)
+                    written = clipboard.write_table_clipboard(md, html, expected_change_count=generation)
                     imported, _, error = (
                         NSAttributedString.alloc().initWithData_options_documentAttributes_error_(
                             pb.dataForType_("public.html"),
@@ -78,7 +109,8 @@ class MacProperties(unittest.TestCase):
                     self.assertIsNone(error)
                     self.assertIn(" ".join(text.split()), " ".join(str(imported.string()).split()))
                 else:
-                    clipboard.write_text_only_clipboard(text, expected_change_count=generation)
+                    written = clipboard.write_text_only_clipboard(text, expected_change_count=generation)
+                self.assertEqual(written, int(pb.changeCount()))
                 self.assertTrue(clipboard.has_generated_marker(pb))
                 self.assertNotIn(clipboard.AUTO_GENERATED_TYPE, pb.types())
                 self.assertFalse(any(t.startswith("test.excel.") for t in pb.types()))
@@ -86,6 +118,40 @@ class MacProperties(unittest.TestCase):
                 self.assertEqual(pb.stringForType_("public.utf8-plain-text"), md if as_table else text)
         finally:
             pb.releaseGlobally()
+
+    def test_manual_write_yields_to_another_owner_even_if_setter_fails(self):
+        for setter_fails in (False, True):
+            pb = fixtures.FakePasteboard()
+
+            def interrupted(items):
+                pb.values = {"latest": "user"}
+                pb.change_count += 1
+                return not setter_fails
+
+            with (
+                self.subTest(setter_fails=setter_fails),
+                patch.object(clipboard, "NSPasteboard") as boards,
+                patch.object(pb, "writeObjects_", side_effect=interrupted) as write,
+            ):
+                boards.generalPasteboard.return_value = pb
+                with self.assertRaises(clipboard.ClipboardChangedError):
+                    clipboard.write_table_clipboard("first", "<table/>", expected_change_count=0)
+                write.assert_called_once()
+                self.assertEqual(pb.values, {"latest": "user"})
+                self.assertEqual(pb.clear_count, 1)
+
+    def test_pause_during_delayed_read_does_not_clear_pasteboard(self):
+        pb = fixtures.FakePasteboard()
+        pb.values = {"format": b"original"}
+        with (
+            patch.object(clipboard, "NSPasteboard") as boards,
+            patch.object(pb, "dataForType_", wraps=pb.dataForType_) as read,
+        ):
+            boards.generalPasteboard.return_value = pb
+            with self.assertRaises(clipboard.ClipboardChangedError):
+                clipboard.write_clipboard("stale", is_cancelled=lambda: read.called)
+        self.assertEqual(pb.clear_count, 0)
+        self.assertEqual(pb.values, {"format": b"original"})
 
     @given(st.integers(1, 12), st.integers(0, 11), st.integers(1, 100000))
     def test_copy_arriving_during_native_format_read_is_never_cleared(self, count, slot, generation):
@@ -231,6 +297,8 @@ class MacProperties(unittest.TestCase):
 
         app = SimpleNamespace(
             enabled=True,
+            _watch_condition=threading.Condition(),
+            _watch_epoch=0,
             _last_change_count=1,
             toggle_item=Mock(),
             _current_icon_path=Mock(),
@@ -250,7 +318,7 @@ class MacProperties(unittest.TestCase):
                     TabledownApp.toggle(app, None)
                 self.assertEqual(app._last_change_count, expected)
             elif action == "hotkey":
-                kind = "formulas" if copied else "table"
+                kind = "flow" if copied else "table"
                 app._start_explicit_export.reset_mock()
                 with (
                     patch("tablemark.app.excel_is_frontmost", return_value=foreground),
@@ -267,7 +335,9 @@ class MacProperties(unittest.TestCase):
     ):
         """2b19bf5 / 85b76a0. Emulate Excel's different scalar and 'every cell' answers."""
         raw = "missing value" if blank else str(number)
-        handler = excel._tagged_value_handlers(reference=reference)
+        handler = _simulate_constant_error_flags(
+            excel._tagged_value_handlers(reference=reference), reference, "{false}"
+        )
         # Replace only Excel reads. A text that looks like a number from the wrong
         # cell must never replace the selected native number. No workbook is opened.
         handler = (

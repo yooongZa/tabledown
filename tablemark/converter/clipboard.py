@@ -2,8 +2,7 @@
 import re
 
 from .html_to_md import (
-    bare_tables_to_markdown, convert_document_tables, html_has_content_outside_table,
-    office_document_markdown,
+    clipboard_tables, convert_document_tables, office_document_markdown,
 )
 from .md_to_tsv import is_markdown_table, markdown_table_to_html
 
@@ -46,7 +45,8 @@ def convert_clipboard(content, fill_blanks, *, drop_key, rendered_formats, log=N
     if not has_table:
         return None
 
-    if html_has_content_outside_table(html):
+    outside, markdown = clipboard_tables(html, fill_blanks)
+    if outside:
         # For ordinary rich documents the pasted HTML carries headings, lists, and links.
         markdown = office_document_markdown(html, fill_blanks)
         result = markdown or convert_document_tables(html, fill_blanks)
@@ -54,7 +54,6 @@ def convert_clipboard(content, fill_blanks, *, drop_key, rendered_formats, log=N
         if not result.strip():
             return None
     else:
-        markdown = bare_tables_to_markdown(html, fill_blanks)
         if markdown is None:
             return None
         result = markdown = markdown_paste_block(markdown)

@@ -1,7 +1,7 @@
 """py2app build script for Tabledown.
 
-Build with:
-    python setup.py py2app
+Use scripts/build_release.sh, scripts/build_dmg.sh or scripts/build_app_store.sh
+so the resulting app is checked for macOS compatibility before signing.
 """
 import ast
 import os
@@ -36,7 +36,11 @@ BUILD = os.environ.get("TABLEDOWN_BUILD", VERSION)
 APP = ["run.py"]
 OPTIONS = {
     "argv_emulation": False,
-    "excludes": ["setuptools", "pkg_resources", "pip", "wheel"],
+    "arch": "arm64",
+    "excludes": [
+        "setuptools", "pkg_resources", "pip", "wheel", "test", "tkinter", "_tkinter",
+        "_testcapi", "_testinternalcapi", "_testlimitedcapi",
+    ],
     "plist": {
         "LSUIElement": True,  # Menu bar only — no Dock icon
         "CFBundleName": "Tabledown",
@@ -45,12 +49,13 @@ OPTIONS = {
         "CFBundleVersion": BUILD,
         "CFBundleShortVersionString": VERSION,
         "CFBundleSupportedPlatforms": ["MacOSX"],
+        "CFBundleLocalizations": ["ko", "en"],
         "LSApplicationCategoryType": "public.app-category.productivity",
-        "LSMinimumSystemVersion": "12.0",
+        "LSMinimumSystemVersion": "15.0",
         "NSHumanReadableCopyright": "© 2026 Tabledown",
         "NSAppleEventsUsageDescription": (
-            "Tabledown reads the cells you select in Excel when you copy "
-            "a table or prepare its values and calculations to share with AI."
+            "Tabledown reads your Excel selection and direct references to copy a table. "
+            "Optional formula tracing also reads linked cells and nearby labels on other sheets."
         ),
         # The app makes no network connections and uses only exempt encryption
         # (none of its own). Declaring this here answers TestFlight's export-
@@ -62,6 +67,8 @@ OPTIONS = {
     # The global hotkey (hotkey.py) binds the system Carbon.framework via ctypes
     # at runtime and needs no module include.
     "resources": [
+        "assets/sheetjs-0.20.3.js",
+        "assets/SheetJS-LICENSE.txt",
         "assets/generated/tablemark_menu_40.png",
         "assets/generated/tablemark_menu_40_off.png",
         "assets/generated/tablemark_menu_40_check.png",

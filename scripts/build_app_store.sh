@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Tabledown"
-APP="$ROOT/dist/$APP_NAME.app"
-PKG="$ROOT/dist/$APP_NAME-mas.pkg"
+DIST="${TABLEDOWN_DIST:-$ROOT/dist}"
+PKG="$DIST/$APP_NAME-mas.pkg"
 ENTITLEMENTS="$ROOT/entitlements/mac-app-store.plist"
 INHERIT_ENTITLEMENTS="$ROOT/entitlements/mac-app-store-inherit.plist"
 STAGE_DIR="$(mktemp -d)"
@@ -12,6 +12,9 @@ STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
 cd "$ROOT"
+PYTHON="${TABLEDOWN_PYTHON:-$ROOT/.venv-macos/bin/python}"
+if [[ -z "${TABLEDOWN_PYTHON:-}" && ! -x "$PYTHON" ]]; then PYTHON="$ROOT/.venv/bin/python"; fi
+mkdir -p "$DIST"
 
 find_identity() {
   local pattern="$1"
@@ -51,33 +54,6 @@ find_provision_profile() {
   return 1
 }
 
-sign_macho_files() {
-  local app_path="$1"
-  local identity="$2"
-  local entitlements="$3"          # full entitlements (with application-identifier)
-  local inherit_entitlements="$4"  # sandbox + inherit only (no application-identifier)
-  local main_exe
-  main_exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_path/Contents/Info.plist")"
-  while IFS= read -r -d '' file_path; do
-    if file "$file_path" | grep -q 'Mach-O'; then
-      if [[ "$file_path" == "$app_path/Contents/MacOS/$main_exe" ]]; then
-        # Main executable: full entitlements; the app bundle carries the
-        # embedded provisioning profile that matches application-identifier.
-        /usr/bin/codesign --force --sign "$identity" --entitlements "$entitlements" "$file_path"
-      elif [[ "$file_path" == "$app_path/Contents/MacOS/"* ]]; then
-        # Other nested executables (e.g. py2app's python interpreter) must NOT
-        # carry application-identifier, or App Store Connect rejects the build
-        # (error 90885: nested executable has app id but no provisioning
-        # profile). Give them sandbox-inherit so they inherit the main app's
-        # profile instead of requiring their own.
-        /usr/bin/codesign --force --sign "$identity" --entitlements "$inherit_entitlements" "$file_path"
-      else
-        /usr/bin/codesign --force --sign "$identity" "$file_path"
-      fi
-    fi
-  done < <(find "$app_path/Contents" -type f -print0)
-}
-
 APP_SIGN_IDENTITY="${APP_SIGN_IDENTITY:-$(find_identity '^Apple Distribution:')}"
 INSTALLER_SIGN_IDENTITY="${INSTALLER_SIGN_IDENTITY:-$(find_identity '^(3rd Party Mac Developer Installer|Mac Installer Distribution):')}"
 
@@ -92,10 +68,10 @@ if [[ -z "$INSTALLER_SIGN_IDENTITY" ]]; then
   exit 1
 fi
 
-rm -rf "$ROOT/build" "$APP" "$PKG"
-COPYFILE_DISABLE=1 .venv/bin/python setup.py py2app
+APP_STAGE="$STAGE_DIR/$APP_NAME.app"
+"$PYTHON" scripts/macos_bundle.py build "$APP_STAGE"
 
-BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_STAGE/Contents/Info.plist")"
 PROFILE="${MAS_PROVISION_PROFILE:-$(find_provision_profile "$BUNDLE_ID" || true)}"
 
 if [[ -z "$PROFILE" ]]; then
@@ -104,28 +80,19 @@ if [[ -z "$PROFILE" ]]; then
   exit 1
 fi
 
-APP_STAGE="$STAGE_DIR/$APP_NAME.app"
-ditto --noextattr --noacl "$APP" "$APP_STAGE"
 cp "$PROFILE" "$APP_STAGE/Contents/embedded.provisionprofile"
 xattr -cr "$APP_STAGE"
 chmod -R u+rwX,go+rX "$APP_STAGE"
-
-sign_macho_files "$APP_STAGE" "$APP_SIGN_IDENTITY" "$ENTITLEMENTS" "$INHERIT_ENTITLEMENTS"
-/usr/bin/codesign \
-  --force \
-  --sign "$APP_SIGN_IDENTITY" \
-  --entitlements "$ENTITLEMENTS" \
-  "$APP_STAGE"
-
-/usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_STAGE"
-/usr/bin/codesign -d --entitlements :- "$APP_STAGE"
+"$PYTHON" scripts/macos_bundle.py sign --identity "$APP_SIGN_IDENTITY" \
+  --inherit "$INHERIT_ENTITLEMENTS" --entitlements "$ENTITLEMENTS" "$APP_STAGE"
 
 productbuild \
   --component "$APP_STAGE" /Applications \
   --sign "$INSTALLER_SIGN_IDENTITY" \
-  "$PKG"
+  "$STAGE_DIR/$APP_NAME-mas.pkg"
 
-pkgutil --check-signature "$PKG"
+pkgutil --check-signature "$STAGE_DIR/$APP_NAME-mas.pkg"
+mv -f "$STAGE_DIR/$APP_NAME-mas.pkg" "$PKG"
 
 if [[ -n "${APP_STORE_USERNAME:-}" && -n "${APP_STORE_PASSWORD:-}" ]]; then
   if [[ "${APP_STORE_UPLOAD:-0}" == "1" ]]; then

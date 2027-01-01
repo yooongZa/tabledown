@@ -11,6 +11,10 @@ import re
 from check import _num, _one, compare_number
 from source import Cell, address_of, bounds, expand
 
+FILTER_FUNCTIONS = frozenset({
+    "SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS", "VLOOKUP", "XLOOKUP", "INDEX"
+})
+
 
 def _require(ok):
     if not ok:
@@ -72,14 +76,33 @@ def _compare(needle, candidate):
     return actual == wanted
 
 
-def _explain(tokens, inputs, ranges, cell):
-    def grid(arg, *, column=True):
+def _explain(tokens, inputs, ranges, cell, *, projected=None):
+    offsets = None
+
+    def grid(arg, *, column=True, v_index=None):
+        nonlocal offsets
         token = _one(arg)
         _require(token.type == "OPERAND" and token.subtype == "RANGE")
         sheet, span = ranges[token.value]
-        l, _, r, _ = bounds(span)
+        l, top, r, bottom = bounds(span)
         _require(not column or l == r)
         values = inputs[token.value]
+        if projected is not None:
+            # Check the surviving keys and amounts at their real offsets.
+            # No absent row is treated as a blank or a known non-match.
+            keys, searched = projected
+            _require(bottom - top + 1 == searched)
+            positions = keys[sheet, span]
+            columns = [l]
+            if v_index is not None:
+                _require(1 <= v_index <= r - l + 1)
+                if v_index != 1:
+                    columns.append(l + v_index - 1)
+            rc = [(b[1] - top, b[0]) for _, pos in positions for b in [bounds(pos)]]
+            if offsets is None:
+                offsets = sorted(set(i for i, _ in rc))
+            _require(rc == [(i, c) for i in offsets for c in columns])
+            return list(zip(map(address_of, positions), values, strict=True)), len(columns)
         coords = [address_of((sheet, pos)) for pos in expand(span, len(values))]
         return list(zip(coords, values, strict=True)), r - l + 1
 
@@ -96,11 +119,13 @@ def _explain(tokens, inputs, ranges, cell):
         results = vector(args[2])
     elif name == "VLOOKUP":
         _require(len(args) == 4 and _literal(args[3], {"FALSE", "0"}))
-        region, width = grid(args[1], column=False)
         index = _one(args[2])
-        _require(index.subtype == "NUMBER" and index.value.isdigit() and 1 <= int(index.value) <= width)
+        _require(index.subtype == "NUMBER" and index.value.isdigit())
+        region, width = grid(args[1], column=False, v_index=int(index.value))
+        col = int(index.value) if projected is None else width
+        _require(1 <= col <= width)
         criteria = [(region[::width], _scalar(args[0], inputs))]
-        results = region[int(index.value) - 1::width]
+        results = region[col - 1::width]
     elif name == "INDEX":
         _require(len(args) == 2)
         fn, match = _call(args[1])
@@ -162,3 +187,78 @@ def exact_match(tokens, inputs, ranges, cell):
             return _explain([t for t in tokens if t.type != "WHITE-SPACE"], inputs, ranges, cell)
     except (IndexError, KeyError, TypeError, ValueError, DecimalException):
         return None
+
+
+def consistent_subset(book, parts, cell, slices, prior):
+    """Check a filtered graph internally, without attesting to the excluded rows."""
+    try:
+        _require(len(parts.tokens) <= 256 and cell.kind == "number")
+        ranges = parts.references
+        positions = {k: sorted(v, key=lambda x: bounds(x[1])[1::-1]) for k, v in slices.items()}
+        inputs = {t: [book.cells[p] for p in positions[ref]] for t, ref in ranges.items()}
+        with localcontext() as ctx:
+            ctx.prec, ctx.Emax, ctx.Emin = 34, 308, -308
+            check = _explain([t for t in parts.tokens if t.type != "WHITE-SPACE"],
+                             inputs, ranges, cell, projected=(positions, prior["searched"]))
+        _require(check and check.get("result_check", {}).get("comparison") == "agrees")
+        _require(check["searched"] == check["match_count"] > 0)
+        lookup = check["function"] in ("XLOOKUP", "INDEX/MATCH", "VLOOKUP")
+        _require(check["match_count"] == (1 if lookup else prior["match_count"]))
+        multiple = lookup and prior["match_count"] > 1
+        _require(prior.get("status") == ("first_of_multiple_matches" if multiple else None))
+        ids = check.get("contributing_cells") or [k for row in check["matched_keys"] for k in row]
+        return set(ids) == set(prior["contributing_cells"])
+    except (IndexError, KeyError, TypeError, ValueError, DecimalException):
+        return False
+
+
+def select_verified_rows(book, parts, cell, budget):
+    """Keep only relevant keys and amounts when an exact match reproduces the saved number.
+
+    Use only for XML. The JSON audit keeps every candidate. Bound the local work
+    separately from the number of cells handed to an AI. Never fold whole axes,
+    an incomplete result, or a partial match into a smaller apparent total.
+    """
+    if cell.kind != "number" or set(parts.issues) - {"single_cell_array_lookup"}:
+        return None
+    if not parts.functions or parts.functions[0] not in FILTER_FUNCTIONS:
+        return None
+    cost = 0
+    for sheet, span in parts.references.values():
+        if sheet.casefold() not in book.sheets:
+            return None
+        left, top, right, bottom = bounds(span)
+        cost += (right - left + 1) * (bottom - top + 1)
+    if cost < 32 or cost > budget[0]:
+        return None
+    budget[0] -= cost
+    inputs, cells, keep = {}, {}, set()
+    for token, ref in parts.references.items():
+        sheet, span = ref
+        keys = [(sheet, pos) for pos in expand(span, cost)]
+        vals = [book.cells.get(k) for k in keys]
+        if any(v is None or v.issues or v.kind not in ("text", "number") for v in vals):
+            return None
+        cells[ref] = keys
+        inputs[token] = vals
+        if len(keys) == 1:
+            keep.add(address_of(keys[0]))
+    evidence = exact_match(parts.tokens, inputs, parts.references, cell)
+    if evidence and evidence.get("result_check", {}).get("comparison") == "differs":
+        # The workbook check is useful even when we cannot show every row.
+        # A stale result must never produce a list of verified contributors.
+        return {}, {"result_check": evidence["result_check"]}
+    if not evidence or evidence.get("result_check", {}).get("comparison") != "agrees":
+        return None
+    if not evidence["match_count"]:
+        return None
+    keep.update(evidence.get("contributing_cells", ()))
+    keep.update(k for row in evidence["matched_keys"] for k in row)
+    chosen = {ref: [k for k in keys if address_of(k) in keep] for ref, keys in cells.items()}
+    if len(keep) * 2 >= cost or not all(chosen.values()):
+        return None
+    prior = {**evidence, "contributing_cells": evidence.get("contributing_cells") or
+             [k for row in evidence["matched_keys"] for k in row]}
+    if not consistent_subset(book, parts, cell, chosen, prior):
+        return None
+    return chosen, evidence

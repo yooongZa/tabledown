@@ -15,6 +15,10 @@ import xml.etree.ElementTree as ET
 
 from hypothesis import example, given, settings, strategies as st
 
+from scripts import macos_bundle
+from windows.tabledown_windows import startup_task
+from windows.tools import verify_release
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 
@@ -41,10 +45,12 @@ class PackageProperties(unittest.TestCase):
         plist = setup.call_args.kwargs["options"]["py2app"]["plist"]
         self.assertEqual(plist["CFBundleShortVersionString"], __version__)
         self.assertEqual(plist["CFBundleVersion"], build)
+        self.assertEqual(plist["LSMinimumSystemVersion"], "15.0")
+        self.assertEqual(plist["CFBundleLocalizations"], ["ko", "en"])
         self.assertEqual(plist["CFBundleSupportedPlatforms"], ["MacOSX"])
         self.assertTrue(plist["LSApplicationCategoryType"].startswith("public.app-category."))
 
-    @unittest.skipUnless(sys.platform == "darwin", "requires PlistBuddy and BSD file")
+    @unittest.skipUnless(sys.platform == "darwin", "requires PlistBuddy")
     @given(
         st.text(alphabet="abc XYZ012", min_size=1, max_size=10),
         st.sampled_from(["com.apple.application-identifier", "application-identifier"]),
@@ -68,54 +74,72 @@ class PackageProperties(unittest.TestCase):
             ]
             for path in binaries:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.touch()
+                path.write_bytes(bytes.fromhex("cffaedfe"))
             plist.write_bytes(plistlib.dumps({"CFBundleExecutable": main}))
             profile = work / "test profile"
             identifier = "TEST.com.tabledown.app"
             profile.write_bytes(plistlib.dumps({"Entitlements": {key: identifier}}))
-            # Capture the entitlements actually passed to codesign for each path.
-            harness = r"""
-security() { cat "$4"; }
-file() { if [[ "$1" != *.plist ]]; then echo Mach-O; fi; }
-function /usr/bin/codesign { printf '%s\t' "$@"; printf '\n'; }
-profile_app_id "$1"
-sign_macho_files "$2" identity "$3" "$4"
-"""
+            harness = 'security() { cat "$4"; }\nprofile_app_id "$1"'
             full = ROOT / "entitlements/mac-app-store.plist"
             inherit = ROOT / "entitlements/mac-app-store-inherit.plist"
-            result = subprocess.run(
-                [
-                    "/bin/bash",
-                    "-eu",
-                    "-c",
-                    functions + harness,
-                    "test",
-                    profile,
-                    contents.parent,
-                    full,
-                    inherit,
-                ],
-                text=True,
-                capture_output=True,
-                check=True,
-            )
-            profile_id, *calls = result.stdout.splitlines()
+            profile_id = subprocess.check_output(
+                ["/bin/bash", "-eu", "-c", functions + harness, "test", profile], text=True
+            ).strip()
             self.assertEqual(profile_id, identifier)
+            app = contents.parent
+            framework = contents / "Frameworks" / "Python.framework"
+            binary = framework / "Versions" / "3.12" / "Python"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(bytes.fromhex("cffaedfe"))
+            (framework / "Python").symlink_to("Versions/3.12/Python")
+            nested = binary.parent / "inside.dylib"
+            nested.write_bytes(bytes.fromhex("cafebabe"))
+            files = list(macos_bundle.macho_files(app))
+            with patch.object(macos_bundle.subprocess, "run") as call:
+                macos_bundle.sign(app, reversed(files), "identity", full, inherit)
             signed = {}
-            for call in calls:
-                args = call.rstrip("\t").split("\t")
-                signed[Path(args[-1])] = (
-                    plistlib.loads(Path(args[args.index("--entitlements") + 1]).read_bytes())
+            for invocation in call.call_args_list:
+                args = invocation.args[0]
+                self.assertIn("--timestamp", args)
+                self.assertEqual(args[args.index("--options") + 1], "runtime")
+                signed[args[-1]] = (
+                    plistlib.loads(args[args.index("--entitlements") + 1].read_bytes())
                     if "--entitlements" in args
                     else {}
                 )
-            self.assertEqual(set(signed), set(binaries))
-            self.assertIn("com.apple.application-identifier", signed[binaries[0]])
+            self.assertEqual(set(signed), {*binaries[1:], framework, nested, app})
+            self.assertEqual(list(signed)[-2:], [framework, app])
+            self.assertEqual(list(signed), [p for p, _ in macos_bundle.signing_plan(app, files, full, inherit)])
+            self.assertEqual(len(signed), call.call_count)
+            self.assertIn("com.apple.application-identifier", signed[app])
+            self.assertNotIn("keychain-access-groups", signed[app])
             for path in binaries[1:-1]:
                 self.assertEqual(
                     signed[path], {"com.apple.security.app-sandbox": True, "com.apple.security.inherit": True}
                 )
             self.assertEqual(signed[binaries[-1]], {})
+
+    def test_macos_deployment_and_external_library_guards(self):
+        header = "Load command 5\n cmd LC_BUILD_VERSION\n platform 1\n minos "
+        legacy = "Load command 1\n cmd LC_VERSION_MIN_MACOSX\n version 10.13\n sdk 26.1"
+        self.assertEqual(macos_bundle.minimum_os(legacy), "10.13")
+        for target in ("11.0", "15.0", "15.0.0"):
+            with patch.object(subprocess, "check_output", return_value=header + target + "\n sdk 27.0"):
+                self.assertEqual(macos_bundle.check_binary("lib.so"), target)
+        for invalid in ("", "cmd LC_VERSION_MIN_IPHONEOS\n version 11.0",
+                        header.replace("platform 1", "platform 2") + "14.0",
+                        header + "15.0.1", header + "15.1", header + "26.0",
+                        header + "11.0\n path /opt/homebrew/lib (offset 12)",
+                        legacy + "\n name /Users/test/lib.dylib (offset 24)"):
+            with self.subTest(invalid=invalid), patch.object(subprocess, "check_output", return_value=invalid):
+                with self.assertRaises(ValueError):
+                    macos_bundle.check_binary("lib.so")
+
+    def test_signing_verification_rejects_unsigned_resources_or_missing_timestamp(self):
+        for details in ("Timestamp=now", "flags=0x10000(runtime)", ""):
+            with patch.object(subprocess, "run"), patch.object(subprocess, "check_output", return_value=details):
+                with self.assertRaises(ValueError):
+                    macos_bundle.verify("Main.app", ["module.so"])
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS distribution script")
     def test_each_dmg_verification_failure_aborts_distribution(self):
@@ -305,9 +329,8 @@ echo "$stage" >> "$TRACE"
     @given(st.text(alphabet="abc 한글🙂", min_size=1, max_size=30), st.booleans())
     def test_portable_startup_check_matches_the_actual_winrt_diagnostic(self, detail, no_identity):
         """c86ceb5. An unpackaged process can import WinRT but lacks package identity."""
-        from windows.tabledown_windows import startup_task
-        from windows.tools import verify_release
-
+        # Import WinRT once outside the timed examples. Keep the same deadline
+        # for each diagnostic and its package-identity assertion.
         records = ["windows Excel formula hotkey registered", "windows global hotkey registered"]
         code = -2147023728 if no_identity else 5
 

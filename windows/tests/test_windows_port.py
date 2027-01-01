@@ -402,12 +402,12 @@ class WindowsPortTests(unittest.TestCase):
 
     def test_excel_formula_export_translations_exist(self):
         self.assertEqual(
-            t("menu.copy_excel_formulas", "ko"),
-            "셀 값·수식·참조를 XML로 복사",
+            t("menu.copy_excel_flow", "ko"),
+            "수식과 계산 근거를 XML로 복사",
         )
         self.assertEqual(
-            t("menu.copy_excel_formulas", "en"),
-            "Copy cell values, formulas, and references as XML",
+            t("menu.copy_excel_flow", "en"),
+            "Copy formulas and inputs as XML",
         )
         for lang in SUPPORTED_LANGUAGES:
             self.assertNotEqual(t("formula_export.success", lang), "formula_export.success")
@@ -616,6 +616,100 @@ class _FakeUser32:
 
 
 class ExcelFormulaAdapterTests(unittest.TestCase):
+    def test_flow_reuses_only_this_exports_direct_block_and_keeps_zero_and_blank_distinct(self):
+        from tablemark.converter.formula_export import FormulaReferenceTarget
+        from tablemark.converter.live_flow import Area
+
+        area = Area("Data", 3, 1, 3, 3)
+        source = _ReferenceValueRange(area.address, ((0, None, "=literal"),), row=3, columns=3)
+        source.HasFormula = False
+        sheet = _ReferenceWorksheet({area.address: source})
+        book = types.SimpleNamespace(Worksheets=_ReferenceWorksheets({area.sheet: sheet}))
+        target = FormulaReferenceTarget(area.sheet, area.address, 1, 3)
+        for value in (0, 23):
+            source.Value2 = ((value, None, "=literal"),)
+            sheet.range_calls.clear()
+            inputs = {}
+            excel_formula._read_reference(book, target, 1000, inputs)
+            rows = excel_formula._fetch_flow(book, [area], labels=False, inputs=inputs)
+            self.assertEqual(sheet.range_calls, [area.address])
+            self.assertEqual(rows["Data", "A3"].value, str(value))
+            self.assertEqual(rows["Data", "B3"].kind, "blank")
+            self.assertIsNone(rows["Data", "C3"].formula)
+
+    def test_flow_bulk_formula_matrix_and_mixed_block(self):
+        from tablemark.converter.live_flow import Area
+
+        area = Area("Data", 3, 1, 3, 2)
+        block = _ReferenceValueRange(area.address, ((2, 3),), row=3, columns=2)
+        block.HasFormula, block.Formula2 = True, (("=1+1", "=1+2"),)
+        a = _ReferenceValueRange("$A$3", 2, row=3)
+        b = _ReferenceValueRange("$B$3", "=literal", row=3, column=2)
+        a.HasFormula, a.Formula2, b.HasFormula = True, "=1+1", False
+        sheet = _ReferenceWorksheet({cell.Address: cell for cell in (block, a, b)})
+        book = types.SimpleNamespace(Worksheets=_ReferenceWorksheets({area.sheet: sheet}))
+        rows = excel_formula._fetch_flow(book, [area], labels=False)
+        self.assertEqual([v.formula for v in rows.values()], ["=1+1", "=1+2"])
+        self.assertEqual(sheet.range_calls, [area.address])
+        block.HasFormula, block.Value2 = None, ((2, "=literal"),)
+        rows = excel_formula._fetch_flow(book, [area], labels=False)
+        self.assertEqual([v.formula for v in rows.values()], ["=1+1", None])
+
+    def test_flow_extended_title_plan_covers_separate_sheets(self):
+        from tablemark.converter.live_flow import _label_plan
+        keys = [(f"Data{i}", "BK90") for i in range(20)]
+        old, clipped = _label_plan(keys, 255)
+        self.assertTrue(clipped)
+        areas, clipped = _label_plan(keys, excel_formula.FLOW_LABEL_BATCH,
+                                     limits=excel_formula.FLOW_LABEL_LIMITS)
+        self.assertFalse(clipped)
+        self.assertGreater(sum(area.size for area in areas), 16_000)
+        self.assertLessEqual(sum(area.size for area in areas), 48_000)
+
+    def test_flow_percent_read_falls_back_only_for_mixed_formats(self):
+        from tablemark.converter.live_flow import Area
+        a = Area("손익", 9, 21, 9, 22)
+        row = _ReferenceValueRange(a.address, ((100, 0.25),), row=9, column=21, columns=2)
+        amount = _ReferenceValueRange("$U$9", 100, row=9, column=21)
+        share = _ReferenceValueRange("$V$9", 0.25, row=9, column=22)
+        row.NumberFormat, amount.NumberFormat, share.NumberFormat = None, "#,##0", "0.0%"
+        w = _ReferenceWorksheet({v.Address: v for v in (row, amount, share)})
+        book = types.SimpleNamespace(Worksheets=_ReferenceWorksheets({a.sheet: w}))
+        self.assertEqual(excel_formula._flow_formats(book, [a]),
+                         {(a.sheet, "U9"): "General", (a.sheet, "V9"): "0.0%"})
+        self.assertEqual(w.range_calls, [a.address, "$U$9", "$V$9"])
+        w.range_calls.clear()
+        row.NumberFormat = "0%"
+        self.assertEqual(list(excel_formula._flow_formats(book, [a]).values()), ["0%", "0%"])
+        self.assertEqual(w.range_calls, [a.address])
+        row.Address = "$X$9:$Y$9"
+        with self.assertRaisesRegex(excel_formula.ReadFailure, excel_formula.SELECTION_CHANGED):
+            excel_formula._flow_formats(book, [a])
+
+    def test_optional_flow_reads_both_linked_formulas_and_typed_titles(self):
+        from datetime import datetime
+        from tablemark.converter.live_flow import Area, CalendarValue, Reading
+
+        region = _ReferenceValueRange("$A$1:$C$1", ((46204, "", None),), columns=3)
+        region.Value = ((datetime(2026, 7, 1), "", None),)
+        source = _ReferenceValueRange("$C$3", 31, row=3, column=3)
+        source.HasFormula = True
+        source.Formula2 = "=A3+B3"
+        fee = _ReferenceValueRange("$B$3", "=literal", row=3, column=2)
+        fee.HasFormula = False
+        w = _ReferenceWorksheet({v.Address: v for v in (region, source, fee)})
+        w.Visible = 0
+        book = types.SimpleNamespace(Worksheets=_ReferenceWorksheets({"새 시트": w}))
+        captions = excel_formula._fetch_flow(book, [Area("새 시트", 1, 1, 1, 3)], labels=True)
+        self.assertEqual(list(captions.values()), [CalendarValue("2026-07-01", "46204"), False, None])
+        values = excel_formula._fetch_flow(book, [Area("새 시트", 3, 3, 3, 3),
+                                                   Area("새 시트", 3, 2, 3, 2)], labels=False)
+        self.assertEqual(values["새 시트", "C3"], Reading("31", "number", "=A3+B3", hidden=True))
+        self.assertEqual(values["새 시트", "B3"], Reading("=literal", "text", hidden=True))
+        source.Address = "$C$4"
+        with self.assertRaisesRegex(excel_formula.ReadFailure, excel_formula.SELECTION_CHANGED):
+            excel_formula._fetch_flow(book, [Area("새 시트", 3, 3, 3, 3)], labels=False)
+
     def _read(
         self,
         selection=None,
@@ -628,6 +722,8 @@ class ExcelFormulaAdapterTests(unittest.TestCase):
         intersection=_DEFAULT_INTERSECTION,
         intersect_error=None,
         final_selection=_DEFAULT_INTERSECTION,
+        include_flow=False,
+        is_cancelled=None,
         calculation=excel_formula.XL_CALCULATION_AUTOMATIC,
         calculation_state=excel_formula.XL_CALCULATION_STATE_DONE,
     ):
@@ -667,7 +763,7 @@ class ExcelFormulaAdapterTests(unittest.TestCase):
                 application.Intersect.return_value = intersection
             client.GetActiveObject.return_value = application
 
-        read_kwargs = {}
+        read_kwargs = {"is_cancelled": is_cancelled}
         if max_formula_characters is not None:
             read_kwargs["max_formula_characters"] = max_formula_characters
         if max_value_characters is not None:
@@ -681,10 +777,70 @@ class ExcelFormulaAdapterTests(unittest.TestCase):
         ), mock.patch.object(
             excel_formula, "_window_process_id", return_value=active_pid
         ):
-            result = excel_formula.read_selected_excel_formulas(**read_kwargs)
+            if include_flow:
+                result = excel_formula.read_stable_selected_excel_formulas(include_flow=True, **read_kwargs)
+            else:
+                result = excel_formula.read_selected_excel_formulas(**read_kwargs)
         pythoncom.CoInitialize.assert_called_once_with()
         pythoncom.CoUninitialize.assert_called_once_with()
         return result, client
+
+    def test_flow_cancels_after_bulk_read_before_enriching_references(self):
+        cell = _FormulaCell("$B$2", formula2="=1+1")
+        initial = _ExcelSelection(None, single_cell=cell, values=2)
+        with (
+            mock.patch.object(excel_formula, "_read_bulk_values", wraps=excel_formula._read_bulk_values) as read,
+            mock.patch.object(excel_formula, "_enrich_formula_references") as enrich,
+        ):
+            result, _ = self._read(initial, include_flow=True, is_cancelled=lambda: read.called)
+        self.assertEqual(result.code, "clipboard_changed")
+        read.assert_called_once()
+        enrich.assert_not_called()
+
+    def test_flow_cancellation_is_not_treated_as_a_missing_reference(self):
+        from tablemark.converter.live_flow import Area
+
+        area = Area("Data", 9, 21, 9, 22)
+        row = _ReferenceValueRange(area.address, ((1, 2),), row=9, column=21, columns=2)
+        w = _ReferenceWorksheet({area.address: row})
+        book = types.SimpleNamespace(Worksheets=_ReferenceWorksheets({area.sheet: w}))
+        with self.assertRaisesRegex(excel_formula.ReadFailure, "clipboard_changed"):
+            excel_formula._fetch_flow(book, [area], labels=True, is_cancelled=lambda: bool(w.range_calls))
+        self.assertEqual(w.range_calls, [area.address])
+
+    def test_flow_reads_selection_once_and_checks_identity_and_formula_locations(self):
+        cell = _FormulaCell("$B$2", formula2="=1+1")
+        for change in ("none", "selection", "topology"):
+            with self.subTest(change=change):
+                initial = _ExcelSelection(None, single_cell=cell, values=2)
+                final = _ExcelSelection(None, single_cell=cell, values=2)
+                if change == "selection":
+                    final.Address = "$C$3"
+                elif change == "topology":
+                    final._has_formula = False
+                result, _ = self._read(initial, include_flow=True, final_selection=final)
+                self.assertEqual(initial.value2_reads, 1)
+                if change == "none":
+                    self.assertTrue(result.ok)
+                    self.assertEqual(result.selection.flow.steps[0].value, "2")
+                else:
+                    self.assertEqual(result.code, excel_formula.SELECTION_CHANGED)
+                    self.assertIsNone(result.selection)
+
+    def test_flow_aborts_on_mismatched_reference_address_or_conflicting_input_value(self):
+        for change in ("address", "value"):
+            with self.subTest(change=change):
+                cell = _FormulaCell("$B$2", formula2="=A2*2")
+                selection = _ExcelSelection(None, single_cell=cell, values=4)
+                direct = _ReferenceValueRange("$C$2" if change == "address" else "$A$2", 2, row=2)
+                traced = _ReferenceValueRange("$A$2", 3, row=2)
+                traced.HasFormula = False
+                sheet = types.SimpleNamespace(Range=mock.Mock(side_effect=[direct, traced]))
+                selection.Worksheet.Parent.Worksheets = _ReferenceWorksheets({"Summary": sheet})
+                result, _ = self._read(selection, include_flow=True)
+                self.assertEqual(result.code, excel_formula.SELECTION_CHANGED)
+                self.assertIsNone(result.selection)
+                self.assertEqual(sheet.Range.call_count, 1 if change == "address" else 2)
 
     def test_visible_excel_pid_enumeration_filters_and_deduplicates(self):
         user32 = _FakeUser32(
@@ -1688,6 +1844,7 @@ class FormulaTextClipboardTests(unittest.TestCase):
                 sys.modules,
                 {
                     "win32clipboard": fake_clipboard,
+                    "win32gui": mock.Mock(),
                     "win32con": fake_con,
                     "pywintypes": fake_pywintypes,
                 },
@@ -1700,7 +1857,10 @@ class FormulaTextClipboardTests(unittest.TestCase):
                         else b"Tabledown"
                     )
                 )
-                clipboard.write_text_only_clipboard("<수식범위 />")
+                fake_clipboard.GetClipboardOwner.return_value = 120
+                clipboard.win32gui.CreateWindow.return_value = 120
+                with mock.patch.object(clipboard, "clipboard_change_count", return_value=11):
+                    self.assertEqual(clipboard.write_text_only_clipboard("<수식범위 />"), 11)
 
                 with mock.patch.object(
                     clipboard, "clipboard_change_count", return_value=12
@@ -1752,6 +1912,58 @@ class FormulaTextClipboardTests(unittest.TestCase):
         fake_clipboard.EnumClipboardFormats.assert_not_called()
 
 
+class CopyFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        from tabledown_windows import copy_feedback
+        self.icon = mock.Mock()
+        self.feedback = copy_feedback.CopyFeedback(self.icon)
+        self.jobs = []
+        self.count = mock.Mock(return_value=35)
+        clip = types.SimpleNamespace(clipboard_change_count=self.count)
+        self.enterContext(mock.patch.dict(sys.modules, {"tabledown_windows.win_clipboard": clip}))
+        self.enterContext(mock.patch.object(copy_feedback, "log"))
+        self.enterContext(mock.patch.object(threading.Thread, "start", lambda thread: self.jobs.append(thread.run)))
+        self.panel = self.enterContext(mock.patch.object(copy_feedback, "_panel"))
+
+    def test_late_display_must_match_current_copy_and_its_generation(self):
+        self.feedback.notify("wait", "Tabledown", generation=35, pending=True)
+        self.feedback.remove_notification()
+        self.feedback.notify("done", "Tabledown", generation=35)
+        self.jobs.pop(0)()
+        self.panel.assert_not_called()
+        self.jobs.pop(0)()
+        self.panel.assert_called_once_with("done", "Tabledown", False, mock.ANY)
+        current = self.panel.call_args.args[-1]
+        self.assertTrue(current())
+        self.count.return_value += 1
+        self.assertFalse(current())
+        self.icon.notify.assert_not_called()
+
+    def test_new_copy_before_thread_starts_suppresses_panel_and_balloon(self):
+        self.feedback.notify("copied", "Tabledown", generation=35)
+        self.count.return_value += 1
+        self.jobs.pop()()
+        self.panel.assert_not_called()
+        self.icon.notify.assert_not_called()
+
+    def test_copy_between_unlock_and_notify_never_adopts_the_new_generation(self):
+        for pending in (True, False):
+            self.count.return_value = 36
+            self.feedback.notify("copied", "Tabledown", generation=35, pending=pending)
+            self.jobs.pop()()
+        self.panel.assert_not_called()
+        self.icon.notify.assert_not_called()
+
+    def test_unavailable_panel_uses_one_removable_tray_notification(self):
+        self.panel.side_effect = RuntimeError()
+        self.feedback.notify("copied", "Tabledown", generation=35)
+        self.jobs.pop()()
+        self.icon.notify.assert_called_once_with("copied", "Tabledown")
+        self.feedback.remove_notification()
+        self.feedback.remove_notification()
+        self.icon.remove_notification.assert_called_once_with()
+
+
 class FormulaExportActionPortableTests(unittest.TestCase):
     """Exercise the real export action without a tray, COM, or OS clipboard."""
 
@@ -1789,27 +2001,33 @@ class FormulaExportActionPortableTests(unittest.TestCase):
         app._formula_export_lock = threading.Lock()
         app._clipboard_operation_lock = threading.Lock()
         app._stop_watcher = threading.Event()
+        app.enabled = True
+        app._watch_epoch = 0
+        app.icon = mock.Mock()
+        app._feedback = mock.Mock()
+        app._listener = mock.Mock()
+        app._watch_lock = threading.Lock()
         app._show_message_box_async = mock.Mock()
         return app
 
     def test_shortcut_export_runs_only_with_excel_in_front(self):
         for foreground, started in ((False, False), (True, True), (None, True)):
-            for hotkey, action, prefix in (
+            for handler, action, prefix in (
                 ("_copy_as_xml_from_hotkey", "copy_as_xml", "table_export"),
                 (
                     "_copy_selected_excel_formulas_from_hotkey",
-                    "copy_selected_excel_formulas",
+                    "copy_selected_excel_flow",
                     "formula_export",
                 ),
             ):
-                with self.subTest(foreground=foreground, hotkey=hotkey):
+                with self.subTest(foreground=foreground, hotkey=handler):
                     app = self._app(lang="en")
                     with mock.patch.object(
                         self.module, "excel_window_is_foreground", return_value=foreground
                     ), mock.patch.object(
                         self.module.TabledownWindowsApp, action
                     ) as export, mock.patch.object(self.module, "log"):
-                        getattr(app, hotkey)()
+                        getattr(app, handler)()
                     if started:
                         export.assert_called_once_with(None, None)
                         app._show_message_box_async.assert_not_called()
@@ -1836,7 +2054,7 @@ class FormulaExportActionPortableTests(unittest.TestCase):
 
     def _run(
         self, app, selection, *, write_error=None, read_error=None,
-        stop_when=None, for_ai=False, serialize_error=None,
+        stop_when=None, shortcut=False, serialize_error=None, during_read=None, written=37,
     ):
         class ImmediateThread:
             def __init__(self, *, target, name, daemon):
@@ -1845,7 +2063,12 @@ class FormulaExportActionPortableTests(unittest.TestCase):
             def start(self):
                 self.target()
 
-        def read():
+        def read(**options):
+            check = options.pop("is_cancelled")
+            self.assertTrue(callable(check))
+            self.assertEqual(options, {"include_flow": True})
+            if during_read is not None:
+                during_read(check)
             if read_error is not None:
                 raise read_error
             if stop_when == "read":
@@ -1860,6 +2083,7 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                 raise write_error
             if stop_when == "write":
                 app._stop_watcher.set()
+            return written
 
         classifier = self.module.formula_copy_notice_key
 
@@ -1884,16 +2108,100 @@ class FormulaExportActionPortableTests(unittest.TestCase):
             if serialize_error is not None:
                 stack.enter_context(mock.patch.object(
                     self.module,
-                    "formula_selection_to_ai_xml" if for_ai else "formula_selection_to_xml",
+                    "formula_selection_to_ai_xml",
                     side_effect=serialize_error,
                 ))
-            action = (
-                app.copy_selected_excel_formulas_for_ai
-                if for_ai else app.copy_selected_excel_formulas
-            )
-            action(None, None)
+            if shortcut:
+                with mock.patch.object(self.module, "excel_window_is_foreground", return_value=True):
+                    app._copy_selected_excel_formulas_from_hotkey()
+            else:
+                app.copy_selected_excel_flow(None, None)
         self.assertFalse(app._formula_export_lock.locked())
         return reader, writer, classifier_mock
+
+    def test_menu_and_shortcut_produce_identical_xml_regardless_of_obsolete_preference(self):
+        with mock.patch.object(self.module, "save_setting") as save:
+            results = []
+            for shortcut in (False, True):
+                app = self._app()
+                app.formula_flow = shortcut
+                read, write, _ = self._run(app, self._selection(), shortcut=shortcut)
+                read.assert_called_once_with(include_flow=True, is_cancelled=mock.ANY)
+                write.assert_called_once()
+                results.append(write.call_args.args[0])
+                self.assertIn("AI간결수식", results[-1])
+                app._show_message_box_async.assert_not_called()
+                app._feedback.notify.assert_called_once_with(
+                    t("formula_export.success", app.lang), t("copy.ready_title", app.lang), generation=37, pending=False)
+            self.assertEqual(results[0], results[1])
+            save.assert_not_called()
+
+    def test_slow_copy_clears_progress_before_success_warning_or_failure(self):
+        for outcome in ("success", "partial", "read_failed", "new_copy"):
+            with self.subTest(outcome=outcome):
+                app = self._app(lang="en")
+                clock = mock.Mock()
+                clock.monotonic.return_value = 10.0
+                pending = mock.call.notify(t("copy.pending", app.lang), t("copy.pending_title", app.lang), generation=31, pending=True)
+
+                def probe(check):
+                    self.assertFalse(check())
+                    app._feedback.notify.assert_not_called()
+                    clock.monotonic.return_value += self.module._COPY_PROGRESS_DELAY
+                    self.assertFalse(check())
+                    self.assertFalse(check())
+                    self.assertEqual(app._feedback.method_calls, [pending])
+
+                with mock.patch.object(self.module, "time", clock):
+                    self._run(
+                        app, self._selection(partial=outcome == "partial"), during_read=probe,
+                        read_error=RuntimeError() if outcome == "read_failed" else None,
+                        write_error=self.module.ClipboardChangedError() if outcome == "new_copy" else None,
+                    )
+                calls = [pending, mock.call.remove_notification()]
+                if outcome == "success":
+                    calls.append(mock.call.notify(t("formula_export.success", app.lang), t("copy.ready_title", app.lang), generation=37, pending=False))
+                    app._show_message_box_async.assert_not_called()
+                else:
+                    app._show_message_box_async.assert_called_once()
+                self.assertEqual(app._feedback.method_calls, calls)
+
+    def test_lost_ownership_after_verified_write_does_not_claim_success(self):
+        app = self._app()
+        _, writer, _ = self._run(app, self._selection(), written=None)
+        writer.assert_called_once()
+        app._feedback.notify.assert_not_called()
+        app._show_message_box_async.assert_not_called()
+
+    def test_failure_after_success_removes_balloon_and_keeps_warning(self):
+        app = self._app()
+        self._run(app, self._selection())
+        self._run(app, self._selection(), write_error=self.module.ClipboardChangedError("changed"))
+        app._feedback.remove_notification.assert_called_once_with()
+        self.assertEqual(app._feedback.notify.call_count, 1)
+        app._show_message_box_async.assert_called_once_with(
+            t("formula_export.error.clipboard_changed", app.lang), t("help.title", app.lang)
+        )
+
+    def test_suppressed_notification_does_not_open_a_dialog_or_repeat_copy(self):
+        app = self._app()
+        app._feedback.notify.side_effect = OSError("notification unavailable")
+        reader, writer, _ = self._run(app, self._selection())
+        reader.assert_called_once()
+        writer.assert_called_once()
+        app._show_message_box_async.assert_not_called()
+
+    def test_flow_preserves_clipboard_generation_guard(self):
+        app = self._app()
+        _, writer, classifier = self._run(
+            app, self._selection(), write_error=self.module.ClipboardChangedError("changed")
+        )
+        writer.assert_called_once()
+        self.assertEqual(writer.call_args.kwargs, {"expected_change_count": 31, "is_cancelled": app._stop_watcher.is_set})
+        classifier.assert_not_called()
+        app._show_message_box_async.assert_called_once_with(
+            t("formula_export.error.clipboard_changed", app.lang), t("help.title", app.lang)
+        )
 
     def test_success_uses_one_notice_after_verified_write(self):
         cases = (
@@ -1910,11 +2218,14 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                     _, writer, classifier = self._run(app, snapshot)
                     self.assertIn('수식="=1+1"', writer.call_args.args[0])
                     self.assertIn('값="2"', writer.call_args.args[0])
-                    self.assertEqual(writer.call_args.kwargs, {"expected_change_count": 31})
+                    self.assertEqual(writer.call_args.kwargs, {"expected_change_count": 31, "is_cancelled": app._stop_watcher.is_set})
                     classifier.assert_called_once_with(snapshot)
-                    app._show_message_box_async.assert_called_once_with(
-                        t(key, lang), t("help.title", lang)
-                    )
+                    if key == "formula_export.success":
+                        app._show_message_box_async.assert_not_called()
+                        app._feedback.notify.assert_called_once_with(t(key, lang), t("copy.ready_title", lang), generation=37, pending=False)
+                    else:
+                        app._feedback.notify.assert_not_called()
+                        app._show_message_box_async.assert_called_once_with(t(key, lang), t("help.title", lang))
 
     def test_read_failures_never_show_success_notice(self):
         for error in (None, RuntimeError("reader unavailable")):
@@ -1971,28 +2282,21 @@ class FormulaExportActionPortableTests(unittest.TestCase):
             t("formula_export.success.partial_references", app.lang), t("help.title", app.lang)
         )
 
-    def test_ai_and_original_actions_use_their_serializer_and_one_stable_read(self):
-        for for_ai in (False, True):
-            with self.subTest(for_ai=for_ai):
+    def test_menu_and_shortcut_each_trace_and_serialize_once(self):
+        for shortcut in (False, True):
+            with self.subTest(shortcut=shortcut):
                 app = self._app()
                 snapshot = self._selection()
-                with (
-                    mock.patch.object(self.module, "formula_selection_to_xml", return_value="original") as original,
-                    mock.patch.object(self.module, "formula_selection_to_ai_xml", return_value="compact") as compact,
-                ):
-                    reader, writer, classifier = self._run(app, snapshot, for_ai=for_ai)
-                reader.assert_called_once_with()
-                selected, unused = (compact, original) if for_ai else (original, compact)
-                selected.assert_called_once_with(snapshot)
-                unused.assert_not_called()
-                writer.assert_called_once_with(
-                    "compact" if for_ai else "original", expected_change_count=31,
-                )
+                with mock.patch.object(self.module, "formula_selection_to_ai_xml", return_value="compact") as compact:
+                    reader, writer, classifier = self._run(app, snapshot, shortcut=shortcut)
+                reader.assert_called_once_with(include_flow=True, is_cancelled=mock.ANY)
+                compact.assert_called_once_with(snapshot)
+                writer.assert_called_once_with("compact", expected_change_count=31, is_cancelled=app._stop_watcher.is_set)
                 classifier.assert_called_once_with(snapshot)
 
-    def test_ai_success_preserves_partial_reference_and_calculation_notices(self):
+    def test_shortcut_success_preserves_partial_reference_and_calculation_notices(self):
         cases = (
-            (False, "done", "formula_export.success.ai"),
+            (False, "done", "formula_export.success"),
             (True, "done", "formula_export.success.partial_references"),
             (False, "pending", "formula_export.success.calculation_incomplete"),
             (True, "calculating", "formula_export.success.partial_references_and_calculation"),
@@ -2002,15 +2306,18 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                 with self.subTest(lang=lang, partial=partial, state=state):
                     app = self._app(lang)
                     snapshot = self._selection(partial=partial, state=state)
-                    reader, writer, classifier = self._run(app, snapshot, for_ai=True)
-                    reader.assert_called_once_with()
+                    reader, writer, classifier = self._run(app, snapshot, shortcut=True)
+                    reader.assert_called_once_with(include_flow=True, is_cancelled=mock.ANY)
                     writer.assert_called_once()
                     classifier.assert_called_once_with(snapshot)
-                    app._show_message_box_async.assert_called_once_with(
-                        t(key, lang), t("help.title", lang),
-                    )
+                    if key == "formula_export.success":
+                        app._show_message_box_async.assert_not_called()
+                        app._feedback.notify.assert_called_once_with(t(key, lang), t("copy.ready_title", lang), generation=37, pending=False)
+                    else:
+                        app._feedback.notify.assert_not_called()
+                        app._show_message_box_async.assert_called_once_with(t(key, lang), t("help.title", lang))
 
-    def test_ai_failures_release_gate_and_allow_manual_retry_without_false_success(self):
+    def test_shortcut_failures_release_gate_and_allow_manual_retry_without_false_success(self):
         cases = (
             ("no_formulas", None, {}, False),
             ("export_failed", None, {"read_error": RuntimeError("read unavailable")}, False),
@@ -2022,26 +2329,27 @@ class FormulaExportActionPortableTests(unittest.TestCase):
         for code, snapshot, kwargs, tried_write in cases:
             with self.subTest(code=code, kwargs=tuple(kwargs)):
                 app = self._app()
-                _, writer, classifier = self._run(app, snapshot, for_ai=True, **kwargs)
+                _, writer, classifier = self._run(app, snapshot, shortcut=True, **kwargs)
                 self.assertEqual(writer.call_count, int(tried_write))
                 classifier.assert_not_called()
                 app._show_message_box_async.assert_called_once_with(
                     t(f"formula_export.error.{code}", app.lang), t("help.title", app.lang),
                 )
                 app._show_message_box_async.reset_mock()
-                _, writer, classifier = self._run(app, self._selection(), for_ai=True)
+                _, writer, classifier = self._run(app, self._selection(), shortcut=True)
                 writer.assert_called_once()
                 classifier.assert_called_once()
-                app._show_message_box_async.assert_called_once_with(
-                    t("formula_export.success.ai", app.lang), t("help.title", app.lang),
+                app._show_message_box_async.assert_not_called()
+                app._feedback.notify.assert_called_once_with(
+                    t("formula_export.success", app.lang), t("copy.ready_title", app.lang), generation=37, pending=False,
                 )
 
-    def test_ai_quit_skips_pending_write_and_success(self):
+    def test_shortcut_quit_skips_pending_write_and_success(self):
         for stop_when in ("before", "read", "write", "notice"):
             with self.subTest(stop_when=stop_when):
                 app = self._app()
                 reader, writer, classifier = self._run(
-                    app, self._selection(), for_ai=True, stop_when=stop_when,
+                    app, self._selection(), shortcut=True, stop_when=stop_when,
                 )
                 if stop_when == "before":
                     reader.assert_not_called()
@@ -2051,9 +2359,9 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                     classifier.assert_not_called()
                 app._show_message_box_async.assert_not_called()
 
-    def test_ai_and_original_actions_share_gate_and_pause_watcher(self):
-        for ai_first in (False, True):
-            with self.subTest(ai_first=ai_first):
+    def test_menu_and_shortcut_share_gate_and_pause_watcher(self):
+        for shortcut_first in (False, True):
+            with self.subTest(shortcut_first=shortcut_first):
                 app = self._app()
                 workers = []
 
@@ -2065,12 +2373,13 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                     def start(self):
                         pass
 
-                first, second = (
-                    (app.copy_selected_excel_formulas_for_ai, app.copy_selected_excel_formulas)
-                    if ai_first else
-                    (app.copy_selected_excel_formulas, app.copy_selected_excel_formulas_for_ai)
-                )
+                def menu():
+                    app.copy_selected_excel_flow(None, None)
+
+                shortcut = app._copy_selected_excel_formulas_from_hotkey
+                first, second = (shortcut, menu) if shortcut_first else (menu, shortcut)
                 with (
+                    mock.patch.object(self.module, "excel_window_is_foreground", return_value=True),
                     mock.patch.object(self.module.threading, "Thread", HeldThread),
                     mock.patch.object(self.module, "clipboard_change_count", return_value=31) as count,
                     mock.patch.object(self.module, "read_clipboard") as read_clipboard,
@@ -2078,9 +2387,9 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                     mock.patch.object(self.module, "read_stable_selected_excel_formulas") as read_excel,
                     mock.patch.object(self.module, "log"),
                 ):
-                    first(None, None)
+                    first()
                     count.reset_mock()
-                    second(None, None)
+                    second()
                     self.assertEqual(len(workers), 1)
                     self.assertFalse(app._augment_clipboard())
                     count.assert_not_called()
@@ -2094,13 +2403,13 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                     workers[0].target()
                     self.assertFalse(app._formula_export_lock.locked())
                     app._stop_watcher.clear()
-                    second(None, None)
+                    second()
                     self.assertEqual(len(workers), 2)
                     app._stop_watcher.set()
                     workers[1].target()
                     self.assertFalse(app._formula_export_lock.locked())
 
-    def test_ai_startup_failures_release_gate_for_retry(self):
+    def test_flow_startup_failures_release_gate_for_retry(self):
         class FailingThread:
             def __init__(self, *, target, name, daemon):
                 pass
@@ -2120,7 +2429,7 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                 ):
                     if fail_at == "clipboard_count":
                         count.side_effect = RuntimeError("count unavailable")
-                    app.copy_selected_excel_formulas_for_ai(None, None)
+                    app.copy_selected_excel_flow(None, None)
                 self.assertFalse(app._formula_export_lock.locked())
                 reader.assert_not_called()
                 writer.assert_not_called()
@@ -2128,13 +2437,14 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                     t("formula_export.error.export_failed", app.lang), t("help.title", app.lang),
                 )
                 app._show_message_box_async.reset_mock()
-                _, writer, _ = self._run(app, self._selection(), for_ai=True)
+                _, writer, _ = self._run(app, self._selection(), shortcut=True)
                 writer.assert_called_once()
-                app._show_message_box_async.assert_called_once_with(
-                    t("formula_export.success.ai", app.lang), t("help.title", app.lang),
+                app._show_message_box_async.assert_not_called()
+                app._feedback.notify.assert_called_once_with(
+                    t("formula_export.success", app.lang), t("copy.ready_title", app.lang), generation=37, pending=False,
                 )
 
-    def test_ai_menu_is_additive_localized_and_keeps_original_hotkey(self):
+    def test_three_localized_copy_commands_and_one_formula_shortcut(self):
         class Menu(list):
             SEPARATOR = object()
 
@@ -2152,25 +2462,29 @@ class FormulaExportActionPortableTests(unittest.TestCase):
                 with mock.patch.object(self.module, "pystray", fake_pystray):
                     menu = app._build_menu()
                 actions = {item.text: item.action for item in menu if item is not Menu.SEPARATOR}
-                self.assertEqual(actions[t("menu.copy_excel_formulas", lang)], app.copy_selected_excel_formulas)
-                self.assertEqual(actions[t("menu.copy_excel_formulas_ai", lang)], app.copy_selected_excel_formulas_for_ai)
-                self.assertEqual(t("menu.copy_excel_formulas_ai", lang), "AI용 간결 복사" if lang == "ko" else "Copy compact XML for AI")
-                for key in ("formula_export.success.ai", "help.message"):
-                    self.assertNotEqual(t(key, lang), key)
-                self.assertIn("추정" if lang == "ko" else "inferred", t("help.message", lang))
-                self.assertIn("제목·항목명" if lang == "ko" else "headers and item names", t("help.message", lang))
+                keys = ("toggle", "copy_markdown", "copy_xml", "copy_excel_flow")
+                self.assertEqual([item.text for item in menu[:4]], [t("menu." + key, lang) for key in keys])
+                self.assertIs(menu[4], Menu.SEPARATOR)
+                self.assertEqual(actions[t("menu.copy_excel_flow", lang)], app.copy_selected_excel_flow)
+                help_text = t("help.message", lang)
+                self.assertIn(t("menu.copy_excel_flow", lang), help_text)
+                self.assertIn("Ctrl+Alt+E", help_text)
+                self.assertIn("숨긴 시트" if lang == "ko" else "hidden sheets", help_text)
+                self.assertIn("추정" if lang == "ko" else "inferred", help_text)
+                for obsolete in ("AI용 간결 복사", "Copy compact XML for AI",
+                                 "셀 값·수식·참조를 XML로 복사", "Copy cell values, formulas, and references as XML"):
+                    self.assertNotIn(obsolete, actions)
+                    self.assertNotIn(obsolete, help_text)
                 with (
                     mock.patch.object(self.module, "excel_window_is_foreground", return_value=True),
-                    mock.patch.object(app, "copy_selected_excel_formulas") as original,
-                    mock.patch.object(app, "copy_selected_excel_formulas_for_ai") as compact,
+                    mock.patch.object(app, "copy_selected_excel_flow") as flow,
                 ):
                     app._copy_selected_excel_formulas_from_hotkey()
-                original.assert_called_once_with(None, None)
-                compact.assert_not_called()
+                flow.assert_called_once_with(None, None)
 
 
 class WindowsClipboardReadRetryTests(unittest.TestCase):
-    # Reuse the portable tray fixture so the polling loop also runs on macOS.
+    # Reuse the portable tray fixture so the notification loop also runs on macOS.
     setUpClass = classmethod(FormulaExportActionPortableTests.setUpClass.__func__)
     _app = FormulaExportActionPortableTests._app
 
@@ -2194,7 +2508,7 @@ class WindowsClipboardReadRetryTests(unittest.TestCase):
                 raise item
             return item
 
-        with mock.patch.object(app._stop_watcher, "wait", side_effect=poll), mock.patch.object(
+        with mock.patch.object(app, "_wait_for_change", side_effect=poll), mock.patch.object(
             self.module.time, "monotonic", side_effect=lambda: tick * 0.101
         ), mock.patch.object(self.module, "clipboard_change_count", side_effect=lambda: generations[tick - 1]), \
              mock.patch.object(self.module, "read_clipboard", side_effect=read), \
@@ -2203,6 +2517,54 @@ class WindowsClipboardReadRetryTests(unittest.TestCase):
             app.fill_blanks = False
             app._watch_clipboard()
         return reads, write, log
+
+    def test_listener_waits_indefinitely_except_during_bounded_retries(self):
+        app = self._app()
+        app.fill_blanks = False
+        app._last_change_count = 9
+        elapsed = 0
+        timeouts = []
+
+        def wait(enabled, timeout):
+            nonlocal elapsed
+            timeouts.append(timeout)
+            elapsed += timeout or 0
+            if len(timeouts) >= 6:
+                app._stop_watcher.set()
+
+        app._listener.wait.side_effect = wait
+        with (
+            mock.patch.object(self.module, "clipboard_change_count", return_value=10),
+            mock.patch.object(self.module, "read_clipboard", side_effect=self.module.ClipboardReadError()),
+            mock.patch.object(self.module.time, "monotonic", side_effect=lambda: elapsed),
+            mock.patch.object(self.module, "log"),
+        ):
+            app._watch_clipboard()
+        self.assertEqual(timeouts, [None, .1, .2, .4, .8, None])
+        self.assertEqual(app._last_change_count, 10)
+        app._listener.close.assert_called_once()
+
+    def test_pause_and_resume_during_conversion_cannot_publish_old_result(self):
+        app = self._app()
+        app.fill_blanks = False
+        app.icon, app._icon_image = mock.Mock(), mock.Mock()
+
+        def convert(*_):
+            app._set_enabled(False, refresh_menu=False)
+            app._set_enabled(True, refresh_menu=False)
+            return {"text": "stale"}
+
+        with (
+            mock.patch.object(self.module, "clipboard_change_count", side_effect=[1, 2]),
+            mock.patch.object(self.module, "read_clipboard", return_value={}),
+            mock.patch.object(self.module, "converted_clipboard", side_effect=convert),
+            mock.patch.object(self.module, "write_clipboard") as write,
+            mock.patch.object(self.module, "log"),
+        ):
+            self.assertFalse(app._augment_clipboard(1, 0))
+            write.assert_not_called()
+        self.assertEqual(app._listener.wake.call_count, 2)
+        self.assertEqual(app._last_change_count, 2)
 
     def test_two_failed_reads_then_one_write(self):
         error = self.module.ClipboardReadError("GetClipboardData (winerror=0)")
@@ -2363,6 +2725,7 @@ class LoginMenuTests(unittest.TestCase):
         # repeated short-lived instances can reuse an id and collide in CI.
         # Keep the real Menu, but isolate the unstarted native tray resource.
         with mock.patch.object(startup_task, "current_state", return_value=state), \
+             mock.patch.object(app_module, "CopyFeedback"), \
              mock.patch.object(
                  app_module.pystray, "Icon",
                  side_effect=lambda _name, **kwargs: mock.Mock(**kwargs),
@@ -2410,7 +2773,7 @@ class LoginMenuTests(unittest.TestCase):
 
     def test_menu_includes_excel_formula_export(self):
         app = self._make_app(supported=False)
-        self.assertIn(t("menu.copy_excel_formulas", app.lang), self._labels(app))
+        self.assertIn(t("menu.copy_excel_flow", app.lang), self._labels(app))
 
     def test_excel_formula_hotkey_uses_ctrl_alt_e_and_menu_action(self):
         app = self._make_app(supported=False)
@@ -2423,7 +2786,7 @@ class LoginMenuTests(unittest.TestCase):
         from tabledown_windows import app as app_module
 
         with mock.patch.object(app_module, "excel_window_is_foreground", return_value=True), \
-             mock.patch.object(app, "copy_selected_excel_formulas") as export:
+             mock.patch.object(app, "copy_selected_excel_flow") as export:
             app._formula_hotkey._callback()
         export.assert_called_once_with(None, None)
 
@@ -2472,7 +2835,7 @@ class LoginMenuTests(unittest.TestCase):
                 return None
 
         with mock.patch("tabledown_windows.app.threading.Thread", FakeThread):
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         self.assertEqual(len(created), 1)
         self.assertEqual(created[0][1], "TabledownWindowsExcelFormulaExport")
@@ -2498,8 +2861,8 @@ class LoginMenuTests(unittest.TestCase):
                  app_module, "read_stable_selected_excel_formulas", return_value=result
              ), \
              mock.patch.object(app, "_show_message_box_async") as show:
-            app.copy_selected_excel_formulas(None, None)
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
+            app.copy_selected_excel_flow(None, None)
             self.assertEqual(len(created), 1)
             show.assert_called_once_with(
                 t("formula_export.error.in_progress", app.lang),
@@ -2509,7 +2872,7 @@ class LoginMenuTests(unittest.TestCase):
             # Finishing the first worker releases the gate; a later click can
             # now create a fresh export worker.
             created[0].target()
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
             self.assertEqual(len(created), 2)
 
     def test_excel_formula_thread_start_failure_releases_gate(self):
@@ -2526,7 +2889,7 @@ class LoginMenuTests(unittest.TestCase):
 
         with mock.patch.object(app_module.threading, "Thread", FailingThread), \
              mock.patch.object(app, "_show_message_box_async"):
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         self.assertTrue(app._formula_export_lock.acquire(blocking=False))
         app._formula_export_lock.release()
@@ -2549,21 +2912,23 @@ class LoginMenuTests(unittest.TestCase):
         with mock.patch.object(app_module.threading, "Thread", ImmediateThread), \
              mock.patch.object(app_module, "clipboard_change_count", return_value=31), \
              mock.patch.object(app_module, "read_stable_selected_excel_formulas", return_value=result), \
-             mock.patch.object(app_module, "formula_selection_to_xml", return_value="<수식범위 />") as serialize, \
-             mock.patch.object(app_module, "write_text_only_clipboard") as write, \
+             mock.patch.object(app_module, "formula_selection_to_ai_xml", return_value="<수식범위 />") as serialize, \
+             mock.patch.object(app_module, "write_text_only_clipboard", return_value=37) as write, \
              mock.patch.object(
                  app,
                  "_show_message_box_async",
                  side_effect=lambda message, _title: shown.append(message),
              ):
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         serialize.assert_called_once_with(selection)
         write.assert_called_once_with(
             "<수식범위 />",
             expected_change_count=31,
+            is_cancelled=app._stop_watcher.is_set,
         )
-        self.assertEqual(shown, [t("formula_export.success", app.lang)])
+        self.assertEqual(shown, [])
+        app._feedback.notify.assert_called_once_with(t("formula_export.success", app.lang), t("copy.ready_title", app.lang), generation=37, pending=False)
 
     def test_excel_formula_export_reports_output_size_without_writing(self):
         from tabledown_windows import app as app_module
@@ -2588,7 +2953,7 @@ class LoginMenuTests(unittest.TestCase):
              ), \
              mock.patch.object(
                  app_module,
-                 "formula_selection_to_xml",
+                 "formula_selection_to_ai_xml",
                  side_effect=app_module.FormulaXmlTooLargeError("too large"),
              ), \
              mock.patch.object(app_module, "write_text_only_clipboard") as write, \
@@ -2597,7 +2962,7 @@ class LoginMenuTests(unittest.TestCase):
                  "_show_message_box_async",
                  side_effect=lambda message, _title: shown.append(message),
              ):
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         write.assert_not_called()
         self.assertEqual(
@@ -2628,7 +2993,7 @@ class LoginMenuTests(unittest.TestCase):
              ), \
              mock.patch.object(
                  app_module,
-                 "formula_selection_to_xml",
+                 "formula_selection_to_ai_xml",
                  return_value="<수식범위 />",
              ), \
              mock.patch.object(
@@ -2641,7 +3006,7 @@ class LoginMenuTests(unittest.TestCase):
                  "_show_message_box_async",
                  side_effect=lambda message, _title: shown.append(message),
              ):
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         self.assertEqual(
             shown,
@@ -2671,7 +3036,7 @@ class LoginMenuTests(unittest.TestCase):
                  "_show_message_box_async",
                  side_effect=lambda message, _title: shown.append(message),
              ):
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         write.assert_not_called()
         self.assertEqual(
@@ -2698,7 +3063,7 @@ class LoginMenuTests(unittest.TestCase):
                  app_module, "read_stable_selected_excel_formulas", return_value=result
              ), \
              mock.patch.object(
-                 app_module, "formula_selection_to_xml", return_value="<수식범위 />"
+                 app_module, "formula_selection_to_ai_xml", return_value="<수식범위 />"
              ), \
              mock.patch.object(
                  app_module,
@@ -2712,7 +3077,7 @@ class LoginMenuTests(unittest.TestCase):
                  "_show_message_box_async",
                  side_effect=lambda message, _title: shown.append(message),
              ):
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         self.assertEqual(
             shown,
@@ -2753,7 +3118,7 @@ class LoginMenuTests(unittest.TestCase):
         app._last_change_count = 10
 
         with mock.patch.object(
-            app._stop_watcher, "wait", side_effect=[False, True]
+            app, "_wait_for_change", side_effect=[False, True]
         ), mock.patch.object(
             app_module,
             "clipboard_change_count",
@@ -2822,7 +3187,7 @@ class LoginMenuTests(unittest.TestCase):
              mock.patch.object(app_module, "read_stable_selected_excel_formulas") as read, \
              mock.patch.object(app_module, "write_text_only_clipboard") as write, \
              mock.patch.object(app, "_show_message_box_async") as show:
-            app.copy_selected_excel_formulas(None, None)
+            app.copy_selected_excel_flow(None, None)
 
         read.assert_not_called()
         write.assert_not_called()
@@ -2831,7 +3196,8 @@ class LoginMenuTests(unittest.TestCase):
         app._formula_export_lock.release()
 
     def test_toggle_fill_blanks_flips_and_persists(self):
-        app = self._make_app(supported=False)
+        with mock.patch("tabledown_windows.app.load_settings", return_value={}):
+            app = self._make_app(supported=False)
         self.assertFalse(app.fill_blanks)  # off by default
         saved = []
         from tabledown_windows.app import FILL_BLANKS_KEY

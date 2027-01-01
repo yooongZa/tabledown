@@ -101,7 +101,7 @@ class WatcherProperties(unittest.TestCase):
             return False
 
         with (
-            mock.patch.object(app._stop_watcher, "wait", side_effect=tick),
+            mock.patch.object(app, "_wait_for_change", side_effect=tick),
             mock.patch.object(self.module, "clipboard_change_count", side_effect=lambda: generation),
             mock.patch.object(self.module, "read_clipboard", return_value={"html": port.HTML_BASIC}),
             mock.patch.object(self.module, "write_clipboard") as writer,
@@ -115,7 +115,7 @@ class WatcherProperties(unittest.TestCase):
     def test_only_eligible_shortcuts_read_excel(self, events):
         """c5bf899. Both shortcut handlers check the foreground for each new invocation."""
         app = self._app()
-        app.copy_as_xml, app.copy_selected_excel_formulas = mock.Mock(), mock.Mock()
+        app.copy_as_xml, app.copy_selected_excel_flow = mock.Mock(), mock.Mock()
         for table, foreground in events:
             with (
                 mock.patch.object(self.module, "excel_window_is_foreground", return_value=foreground),
@@ -127,7 +127,7 @@ class WatcherProperties(unittest.TestCase):
                     app._copy_selected_excel_formulas_from_hotkey()
         self.assertEqual(app.copy_as_xml.call_count, sum(t and f is not False for t, f in events))
         self.assertEqual(
-            app.copy_selected_excel_formulas.call_count, sum(not t and f is not False for t, f in events)
+            app.copy_selected_excel_flow.call_count, sum(not t and f is not False for t, f in events)
         )
 
     @given(st.lists(st.sampled_from(["open", "dismiss"]), min_size=1, max_size=25))
@@ -173,7 +173,7 @@ class WatcherProperties(unittest.TestCase):
             tray.return_value.run.assert_called_once()
 
     @given(
-        st.lists(st.sampled_from(["table", "formulas", "ai"]), min_size=2, max_size=9),
+        st.lists(st.sampled_from(["table", "flow", "shortcut"]), min_size=2, max_size=9),
         st.sampled_from(["ok", "changed", "failed", "quit"]),
     )
     def test_overlapping_exports_only_write_the_first_selection(self, actions, outcome):
@@ -185,17 +185,18 @@ class WatcherProperties(unittest.TestCase):
         workers = []
         entry = {
             "table": app.copy_as_xml,
-            "formulas": app.copy_selected_excel_formulas,
-            "ai": app.copy_selected_excel_formulas_for_ai,
+            "flow": app.copy_selected_excel_flow,
+            "shortcut": lambda *_: app._copy_selected_excel_formulas_from_hotkey(),
         }
         table = ExcelTableSelection("book", "sheet", "$A$1:$B$2", 2, 2, ("h", "v", "a", "1"), ())
         formulas = port.FormulaExportActionPortableTests._selection()
         with (
             mock.patch.object(threading.Thread, "start", lambda thread: workers.append(thread.run)),
             mock.patch.object(self.module, "clipboard_change_count", return_value=47),
+            mock.patch.object(self.module, "excel_window_is_foreground", return_value=True),
             mock.patch.object(
                 self.module,
-                "read_stable_selected_excel_table",
+                "read_selected_excel_table",
                 return_value=tables.table.ExcelTableResult(excel.SUCCESS, table),
             ) as table_reader,
             mock.patch.object(
@@ -203,7 +204,7 @@ class WatcherProperties(unittest.TestCase):
                 "read_stable_selected_excel_formulas",
                 return_value=excel.ExcelFormulaResult(excel.SUCCESS, formulas),
             ) as formula_reader,
-            mock.patch.object(self.module, "write_text_only_clipboard") as writer,
+            mock.patch.object(self.module, "write_text_only_clipboard", return_value=53) as writer,
             mock.patch.object(self.module, "read_clipboard") as old_clip,
             mock.patch.object(self.module, "log"),
         ):
@@ -225,21 +226,25 @@ class WatcherProperties(unittest.TestCase):
             if outcome == "quit":
                 writer.assert_not_called()
                 app._show_message_box_async.assert_not_called()
+                app._feedback.notify.assert_not_called()
                 return
             self.assertEqual(table_reader.call_count, int(actions[0] == "table"))
             self.assertEqual(formula_reader.call_count, int(actions[0] != "table"))
             writer.assert_called_once()
             self.assertEqual(writer.call_args.kwargs["expected_change_count"], 47)
             prefix = "table_export" if actions[0] == "table" else "formula_export"
-            success = "success.ai" if actions[0] == "ai" else "success"
             key = {
                 "changed": "error.clipboard_changed",
                 "failed": "error.clipboard_write_failed",
-                "ok": success,
+                "ok": "success",
             }[outcome]
-            self.assertEqual(
-                app._show_message_box_async.call_args.args[0], self.module.t(prefix + "." + key, "ko")
-            )
+            message = self.module.t(prefix + "." + key, "ko")
+            if outcome == "ok":
+                app._show_message_box_async.assert_not_called()
+                app._feedback.notify.assert_called_once_with(message, self.module.t("copy.ready_title", "ko"), generation=53, pending=False)
+            else:
+                app._feedback.notify.assert_not_called()
+                app._show_message_box_async.assert_called_once_with(message, self.module.t("help.title", "ko"))
             entry[actions[-1]](None, None)
             self.assertEqual(len(workers), 1)  # A new manual request acquires the released gate.
             workers.pop()()

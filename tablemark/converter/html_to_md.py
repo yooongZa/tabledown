@@ -24,6 +24,9 @@ def _escape_cell(text):
 
 
 def _cell_value(cell, model, preserve_layout):
+    # A plain cell has no links, Office spacing tags or breaks to traverse.
+    if not cell.contents or (len(cell.contents) == 1 and type(cell.contents[0]) is NavigableString):
+        return _cell_text(str(cell.contents[0]) if cell.contents else "", model, preserve_layout)
     links = []
     if not model:
         for anchor in cell.find_all("a", href=_WEB_LINK):
@@ -45,15 +48,19 @@ def _cell_value(cell, model, preserve_layout):
             if stripped != following:
                 following.replace_with(stripped)
         br.replace_with("\n")
-    text = cell.get_text().replace("\r\n", "\n").replace("\r", "\n")
+    text = _cell_text(cell.get_text(), model, preserve_layout)
+    for index, link in enumerate(links):
+        text = text.replace(f"\0{index}\0", link)
+    return text
+
+
+def _cell_text(text, model, preserve_layout):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     if not preserve_layout:
         text = "\n".join(" ".join(line.split()) for line in text.split("\n")).strip("\n")
     if model:
         return text
-    text = _escape_cell(text) or " "
-    for index, link in enumerate(links):
-        text = text.replace(f"\0{index}\0", link)
-    return text
+    return _escape_cell(text) or " "
 
 
 def _span(cell, name):
@@ -173,8 +180,29 @@ def _table_to_markdown(table, fill, preserve_layout=False):
             if band.group and band.solo_width < width:
                 _carry((rows[index], col) for col in range(width))
         _fill_keys(rows, [row for i, row in enumerate(rows) if i not in headers], width)
+    return _render_markdown(rows, width)
+
+
+def _render_markdown(rows, width):
     rows.insert(1, ["---"] * width)
     return "\n".join("| " + " | ".join(row) + " |" for row in rows)
+
+
+def displayed_values_to_markdown(values, width, fill):
+    """Excel already gave us a rectangular, unmerged grid. Avoid parsing it as HTML."""
+    def cell(value):
+        if not value:
+            return " "
+        text = value.replace("\r\n", "\n").replace("\r", "\n")
+        # Match the HTML parser's treatment of whitespace-only runs between
+        # <td> and <br> boundaries. Keep spaces around nonempty text intact.
+        text = re.sub(r"(?m)^[ \t\f]+$", " ", text)
+        return _escape_cell(text)
+
+    rows = [[cell(v) for v in values[i:i + width]] for i in range(0, len(values), width)]
+    if fill:
+        _fill_keys(rows, rows[1:], width)
+    return _render_markdown(rows, width)
 
 
 def html_table_to_markdown(html: str, fill_merged_headers: bool = False, *, preserve_layout: bool = False) -> str:
@@ -212,10 +240,9 @@ def is_auto_table_markdown(markdown: str) -> bool:
     return len(lines) > MIN_AUTO_TABLE_ROWS and lines[1].count("| ---") >= MIN_AUTO_TABLE_COLUMNS
 
 
-def bare_tables_to_markdown(html: str, fill_merged_headers: bool = False) -> str | None:
-    tables = BeautifulSoup(html, "html.parser").find_all("table")
+def _bare_tables(tables, fill_merged_headers):
     try:
-        blocks = [_table_to_markdown(t, fill_merged_headers) for t in tables if not t.find_parent("table")]
+        blocks = [_table_to_markdown(t, fill_merged_headers) for t in tables]
     except ValueError:
         return None
     if len(blocks) == 1 and not is_auto_table_markdown(blocks[0]):
@@ -223,15 +250,32 @@ def bare_tables_to_markdown(html: str, fill_merged_headers: bool = False) -> str
     return "\n\n".join(blocks) or None
 
 
-def _document(html, omit=()):
-    soup = BeautifulSoup(html, "html.parser")
-    for noise in soup(["style", "script", "meta", "title", "head", "link", *omit]):
+def _document(html):
+    soup = html if isinstance(html, Tag) else BeautifulSoup(html, "html.parser")
+    for noise in soup(["style", "script", "meta", "title", "head", "link"]):
         noise.decompose()
     return soup
 
 
+def _split_tables(html):
+    # Detach, don't destroy: a bare table can now be converted from the very
+    # same tree used to decide whether there is surrounding document text.
+    soup = BeautifulSoup(html, "html.parser")
+    tables = [t.extract() for t in soup.find_all("table") if not t.find_parent("table")]
+    return bool(_document(soup).get_text(strip=True)), tables
+
+
+def bare_tables_to_markdown(html: str, fill_merged_headers: bool = False) -> str | None:
+    return _bare_tables(_split_tables(html)[1], fill_merged_headers)
+
+
+def clipboard_tables(html: str, fill_merged_headers: bool) -> tuple[bool, str | None]:
+    outside, tables = _split_tables(html)
+    return outside, None if outside else _bare_tables(tables, fill_merged_headers)
+
+
 def html_has_content_outside_table(html: str) -> bool:
-    return bool(_document(html, ("table",)).get_text(strip=True))
+    return _split_tables(html)[0]
 
 
 def office_document_markdown(html: str, fill_merged_headers: bool = False) -> str | None:

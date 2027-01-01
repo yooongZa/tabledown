@@ -2,26 +2,27 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/dist/Tabledown.app"
-ZIP="$ROOT/dist/Tabledown.zip"
+DIST="${TABLEDOWN_DIST:-$ROOT/dist}"
+APP="$DIST/Tabledown.app"
+ZIP="$DIST/Tabledown.zip"
 VERIFY_DIR="$(mktemp -d)"
 
 trap 'rm -rf "$VERIFY_DIR"' EXIT
 
 cd "$ROOT"
+PYTHON="${TABLEDOWN_PYTHON:-$ROOT/.venv-macos/bin/python}"
+if [[ -z "${TABLEDOWN_PYTHON:-}" && ! -x "$PYTHON" ]]; then PYTHON="$ROOT/.venv/bin/python"; fi
+mkdir -p "$DIST"
 
-rm -rf "$ROOT/build" "$APP" "$ZIP"
-COPYFILE_DISABLE=1 .venv/bin/python setup.py py2app
-
-# macOS can attach FinderInfo xattrs to bundles in synced folders. Codesign
-# treats those as resource-fork detritus, so remove only that disallowed xattr.
-find "$APP" -xattrname com.apple.FinderInfo -exec xattr -d com.apple.FinderInfo {} \;
-
-/usr/bin/codesign --verify --deep --strict --verbose=2 "$APP"
+APP_STAGE="$VERIFY_DIR/Tabledown.app"
+"$PYTHON" scripts/macos_bundle.py build "$APP_STAGE"
+"$PYTHON" scripts/macos_bundle.py sign --identity - "$APP_STAGE"
+rm -rf "$APP" "$ZIP"
+mv "$APP_STAGE" "$APP"
 
 ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl \
   --zlibCompressionLevel 9 "$APP" "$ZIP"
 ditto -x -k "$ZIP" "$VERIFY_DIR"
-/usr/bin/codesign --verify --deep --strict --verbose=2 "$VERIFY_DIR/Tabledown.app"
+"$PYTHON" scripts/macos_bundle.py verify --identity - "$VERIFY_DIR/Tabledown.app"
 
 du -sh "$APP" "$ZIP"

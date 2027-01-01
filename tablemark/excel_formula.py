@@ -30,11 +30,14 @@ MAX_REFERENCE_BATCH_RANGES = 16
 MAX_REFERENCE_BATCH_CELLS = MAX_FORMULA_CHUNK_CELLS
 MAX_FORMULA_READ_BATCH_WORK_CELLS = MAX_FORMULA_CHUNK_CELLS
 MAX_FORMULA_READ_BATCH_CHUNKS = 16
+MAX_PARALLEL_FLOW_READS = 4
 MASK_RESULT_STATUS = "ok_mask_v2"
 AREA_RESULT_STATUS = "ok_areas_v2"
 REFERENCE_RESULT_STATUS = "ok_references_v1"
 
 EXCEL_NOT_RUNNING = "excel_not_running"
+EXCEL_UNREACHABLE = "excel_unreachable"
+CONNECTION_FAILED = "connection_failed"
 NO_SELECTION = "no_selection"
 MULTIPLE_AREAS = "multiple_areas"
 TOO_MANY_CELLS = "too_many_cells"
@@ -53,9 +56,9 @@ CLIPBOARD_CHANGED = "clipboard_changed"
 CANCELLATION_ERROR_CODES = frozenset({CANCELLED, CLIPBOARD_CHANGED})
 
 KNOWN_ERROR_CODES = frozenset({
-    EXCEL_NOT_RUNNING, NO_SELECTION, MULTIPLE_AREAS, TOO_MANY_CELLS, TOO_FRAGMENTED,
+    EXCEL_NOT_RUNNING, EXCEL_UNREACHABLE, NO_SELECTION, MULTIPLE_AREAS, TOO_MANY_CELLS, TOO_FRAGMENTED,
     TOO_MUCH_TEXT, NO_FORMULAS, SELECTION_CHANGED, AUTOMATION_DENIED, AUTOMATION_TIMEOUT, EXECUTION_FAILED,
-    INVALID_RESPONSE, PARTIAL_MERGE, DISPLAY_OVERFLOW, *CANCELLATION_ERROR_CODES,
+    INVALID_RESPONSE, PARTIAL_MERGE, DISPLAY_OVERFLOW, CONNECTION_FAILED, *CANCELLATION_ERROR_CODES,
 })
 
 
@@ -89,12 +92,18 @@ class ExcelFormulaExecutor(Protocol):
 
     def is_excel_running(self) -> bool: ...
 
-    def run(self, source: str) -> object: ...
+    def run(self, source: str | tuple) -> object: ...
 
 
 _TELL = f'tell application id "{EXCEL_BUNDLE_ID}"'
 _A1 = "row absolute true column absolute true reference style A1"
-_AUTOMATION_ERROR = "if errorNumber is -1743 or errorNumber is -1712 then error number errorNumber"
+# The sandbox can see Excel in NSWorkspace but receive procNotFound on
+# Apple events. Propagate that error even inside a selection or reference guard.
+_AUTOMATION_CODES = {-1743: AUTOMATION_DENIED, -1712: AUTOMATION_TIMEOUT, -600: EXCEL_UNREACHABLE}
+_AUTOMATION_ERROR = (
+    "if " + " or ".join(f"errorNumber is {number}" for number in _AUTOMATION_CODES)
+    + " then error number errorNumber"
+)
 
 
 def _script(handlers, body, preamble=""):
@@ -113,21 +122,25 @@ def _guard(commands, on_error):
 
 
 def _selection_header(*, table=False):
-    capture = "set selectedWorkbook to active workbook\nset selectedSheet to active sheet\n" if table else ""
-    workbook = "selectedWorkbook" if table else "active workbook"
-    sheet = "selectedSheet" if table else "active sheet"
-    identity = f"""set workbookName to name of {workbook} as text
-set sheetName to name of {sheet} as text
+    identity = f"""set workbookName to name of active workbook as text
+set sheetName to name of active sheet as text
 set selectionAddress to get address selectedRange {_A1}"""
-    bounds = f"""if (count of selectedAreas) is not 1 then {_failure(MULTIPLE_AREAS)}
-set selectedRowCount to count of rows of selectedRange
+    probe = "set selectedRange to selection\nset selectedAreas to get areas of selectedRange"
+    if table:
+        # The single area is a pinned object. One external address includes
+        # the book, sheet and coordinates, even for an unsaved workbook.
+        probe = "set selectedAreas to get areas of selection"
+        identity = f"set selectionIdentity to get address selectedRange {_A1} external true"
+    bounds = f"if (count of selectedAreas) is not 1 then {_failure(MULTIPLE_AREAS)}\n"
+    if table:
+        bounds += "set selectedRange to contents of item 1 of selectedAreas\n"
+    bounds += f"""set selectedRowCount to count of rows of selectedRange
 set selectedColumnCount to count of columns of selectedRange
 if selectedRowCount > {MAX_SELECTION_CELLS} or selectedColumnCount > {MAX_SELECTION_CELLS} then {_failure(TOO_MANY_CELLS)}
 set selectedCellCount to selectedRowCount * selectedColumnCount
 if selectedCellCount > {MAX_SELECTION_CELLS} then {_failure(TOO_MANY_CELLS)}"""
     # Only cap the initial handshake. Large selected ranges and formula batches
     # retain their existing read limits. A timeout says nothing about selection.
-    probe = capture + "set selectedRange to selection\nset selectedAreas to get areas of selectedRange"
     probe = "with timeout of 15 seconds\n" + indent(probe, "    ") + "\nend timeout"
     return (_guard(probe + "\n" + bounds, _failure(NO_SELECTION))
             + "\n" + _guard(identity, _failure(EXECUTION_FAILED)))
@@ -189,6 +202,8 @@ on compactFormulaMask(targetRange, targetRowCount, targetColumnCount)
                 end repeat
                 return bits
             end if
+        on error number errorNumber
+            {_AUTOMATION_ERROR}
         end try
         -- Excel reduces arrays over 255 cells to scalars. Tile in row-major order.
         set rowStep to 1
@@ -214,22 +229,37 @@ end compactFormulaMask
 on formulaMask(selectedRange, targetRowCount, targetColumnCount)
     try
         return my compactFormulaMask(selectedRange, targetRowCount, targetColumnCount)
-    on error
+    on error number errorNumber
+        {_AUTOMATION_ERROR}
         {_TELL} to set flags to get has formula of every cell of selectedRange
         return my bitMaskText(flags)
     end try
 end formulaMask'''
 
-EXCEL_MASK_SCRIPT = _script(_FORMULA_MASK_HELPERS, _selection_header() + f'''
+_CALCULATION_MODE = f'''try
+    -- A compiled script may stringify an Excel enumeration as an opaque code.
+    set calculationMode to calculation
+    if calculationMode is calculation automatic then
+        set calculationMode to "automatic"
+    else if calculationMode is calculation manual then
+        set calculationMode to "manual"
+    else if calculationMode is calculation semiautomatic then
+        set calculationMode to "semiautomatic"
+    else
+        set calculationMode to "unknown"
+    end if
+on error number errorNumber
+    {_AUTOMATION_ERROR}
+    set calculationMode to "unknown"
+end try'''
+
+_MASK_BODY = _selection_header() + f'''
 {_guard("set bits to my formulaMask(selectedRange, selectedRowCount, selectedColumnCount)", _failure(EXECUTION_FAILED))}
 if length of bits is not selectedCellCount then {_failure(EXECUTION_FAILED)}
 if bits does not contain "1" then {_failure(NO_FORMULAS)}
-try
-    set calculationMode to calculation as text
-on error
-    set calculationMode to "unknown"
-end try
-return {{"{MASK_RESULT_STATUS}", workbookName, sheetName, selectionAddress, selectedRowCount as text, selectedColumnCount as text, bits, calculationMode}}''')
+{_CALCULATION_MODE}'''
+_MASK_RESULT = f'{{"{MASK_RESULT_STATUS}", workbookName, sheetName, selectionAddress, selectedRowCount as text, selectedColumnCount as text, bits, calculationMode}}'
+EXCEL_MASK_SCRIPT = _script(_FORMULA_MASK_HELPERS, _MASK_BODY + "\nreturn " + _MASK_RESULT)
 EXCEL_FORMULA_SCRIPT = EXCEL_MASK_SCRIPT
 
 
@@ -256,7 +286,7 @@ def _descriptor_to_python(descriptor):
 def _error_number(error_info) -> int | None:
     """Read only the numeric AppleScript error; messages may contain user data."""
     try:
-        return int(error_info.get("NSAppleScriptErrorNumber"))
+        return int(error_info.get("NSAppleScriptErrorNumber") or error_info.get("OSAScriptErrorNumberKey"))
     except (AttributeError, TypeError, ValueError):
         return None
 
@@ -273,6 +303,44 @@ def excel_is_frontmost() -> bool | None:
 class NSAppleScriptExecutor:
     """Native executor backed by ``NSAppleScript`` and running-app lookup."""
 
+    supports_indexed_requests = True
+    _built_in_reader = None
+
+    @classmethod
+    def prepare_builtin(cls):
+        """Load the fixed formula reader on the main thread, without contacting Excel."""
+        if cls._built_in_reader is None:
+            from .excel_reader import bundled_reader
+            cls._built_in_reader = bundled_reader()
+
+    def run_indexed(self, request):
+        # Never load a personal script or interpolate workbook data into code.
+        from .excel_attachment import _event
+        from .excel_reader import bundled_reader, reader_source
+
+        if request[0] == "table":
+            # This read can run on a worker. Its script belongs to that thread alone.
+            script = bundled_reader()
+            if script is None:
+                from .excel_table import EXCEL_TABLE_SCRIPT
+                return self.run(EXCEL_TABLE_SCRIPT)
+        else:
+            NSAppleScriptExecutor.prepare_builtin()
+            script = NSAppleScriptExecutor._built_in_reader
+            if script is None:
+                script = NSAppleScript.alloc().initWithSource_(reader_source())
+                ok, error = script.compileAndReturnError_(None)
+                if not ok or error is not None:
+                    raise ExcelFormulaError(_AUTOMATION_CODES.get(_error_number(error), EXECUTION_FAILED))
+                NSAppleScriptExecutor._built_in_reader = script
+        result, error = script.executeAppleEvent_error_(_event(request), None)
+        if error is not None:
+            raise ExcelFormulaError(_AUTOMATION_CODES.get(_error_number(error), EXECUTION_FAILED))
+        _require(result is not None)
+        payload = _descriptor_to_python(result)
+        _raise_error_payload(payload)
+        return payload
+
     def is_excel_running(self) -> bool:
         if NSRunningApplication.runningApplicationsWithBundleIdentifier_(EXCEL_BUNDLE_ID):
             return True
@@ -287,15 +355,19 @@ class NSAppleScriptExecutor:
         script = NSAppleScript.alloc().initWithSource_(source)
         descriptor, error_info = script.executeAndReturnError_(None)
         if error_info is not None:
-            number = _error_number(error_info)
-            if number == -1743:
-                raise ExcelFormulaError(AUTOMATION_DENIED)
-            if number == -1712:
-                raise ExcelFormulaError(AUTOMATION_TIMEOUT)
-            raise ExcelFormulaError(EXECUTION_FAILED)
+            raise ExcelFormulaError(_AUTOMATION_CODES.get(_error_number(error_info), EXECUTION_FAILED))
         if descriptor is None:
             raise ExcelFormulaError(INVALID_RESPONSE)
         return _descriptor_to_python(descriptor)
+
+
+def _excel_executor():
+    """Pin the user's chosen input for the entire copy, including both samples."""
+    direct = NSAppleScriptExecutor()
+    if sys.platform == "darwin":
+        from .excel_attachment import configured_reader
+        return configured_reader(direct)
+    return direct
 
 
 def _require(condition, code=INVALID_RESPONSE):
@@ -387,6 +459,19 @@ def _sized_range(address, rows, columns):
     rect = _rectangle_bounds(address)
     _require((rect.row_count, rect.column_count) == (_positive_int(rows), _positive_int(columns)))
     return rect
+
+
+def _external_address(identity):
+    """Split Excel's quoted [workbook]sheet!$A$1 reference, preserving literal ! and '."""
+    _require(isinstance(identity, str) and "\x00" not in identity)
+    name, sep, address = identity.rpartition("!")
+    _require(sep and address)
+    if name.startswith("'") and name.endswith("'"):
+        name = name[1:-1].replace("''", "'")
+    # A workbook filename can contain brackets. Excel sheet names cannot.
+    book, close, sheet = name.rpartition("]")
+    _require(close and book.startswith("[") and book[1:] and sheet and "[" not in sheet)
+    return book[1:], sheet, address
 
 
 def _selection_range(payload):
@@ -578,15 +663,58 @@ def _tagged_value_handlers(*, reference):
     return "#ERROR"
 end {error_handler}
 
+on errorFlagsForBlanks(targetRange, expectedCellCount)
+    -- Value2 may return the same empty string for a blank and a literal
+    -- error inside a block. Use the qualified Excel address on other sheets.
+    {_TELL}
+        set testAddress to get address targetRange {_A1}{external}
+        if expectedCellCount <= 255 then
+            set flags to my flatItems(evaluate name ("ISERROR(" & testAddress & ")"))
+            if (count of flags) is expectedCellCount then return flags
+        else
+            set errorTotal to evaluate name ("SUMPRODUCT(--ISERROR(" & testAddress & "))")
+            if errorTotal is 0 then return {{}}
+        end if
+    end tell
+    -- Excel sometimes reduces an array result to one scalar. Never apply
+    -- that single response to every cell.
+    return missing value
+end errorFlagsForBlanks
+
+on isConstantError(targetRange, cellIndex, errorFlags)
+    if errorFlags is missing value then
+        {_TELL}
+            set testAddress to get address of cell cellIndex of targetRange {_A1}{external}
+            set errorFlag to evaluate name ("ISERROR(" & testAddress & ")")
+        end tell
+    else if errorFlags is {{}} then
+        return false
+    else
+        set errorFlag to contents of item cellIndex of errorFlags
+    end if
+    if (class of errorFlag) is not boolean then error number -2700
+    return errorFlag
+end isConstantError
+
 {reads}
     set taggedValues to {{}}
+    set errorFlags to {{}}
+    set checkedErrors to false
     repeat with i from 1 to expectedCellCount
         set rawValue to contents of item i of flatRawValues
         set isFormulaCell to false
         if flatFormulaFlags is not {{}} then set isFormulaCell to contents of item i of flatFormulaFlags
         if isFormulaCell is not true and isFormulaCell is not false then error number -2700
         if isFormulaCell is false and (rawValue is missing value or ((class of rawValue) is text and rawValue is "")) then
-            set end of taggedValues to {{"blank", ""}}
+            if not checkedErrors and flatFormulaFlags is not {{}} then
+                set errorFlags to my errorFlagsForBlanks(targetRange, expectedCellCount)
+                set checkedErrors to true
+            end if
+            if my isConstantError(targetRange, i, errorFlags) then
+                set end of taggedValues to {{"error", my {error_handler}(targetRange, i)}}
+            else
+                set end of taggedValues to {{"blank", ""}}
+            end if
         else
             try
                 if rawValue is missing value then error number -2700
@@ -620,7 +748,7 @@ set expectedSheetName to {_codepoint_expression(plan.sheet)}
 set expectedSelectionAddress to "{plan.address}"'''
 
 
-def _verify_selection(plan=None, *, before=False, reference=False):
+def _verify_selection(plan=None, *, before=False, reference=False, request=False):
     """Pin objects before the read and compare active identity again after it."""
     fail = _failure(SELECTION_CHANGED)
     if before:
@@ -637,19 +765,23 @@ set currentSheetName to name of selectedSheet as text"""
             commands += "\nset currentRange to selection"
     if not reference:
         commands += f"\nset currentAreas to get areas of {target}\nif (count of currentAreas) is not 1 then {fail}"
-    workbook, sheet, address = (("expectedWorkbookName", "expectedSheetName", "expectedSelectionAddress") if plan
+    workbook, sheet, address = (("expectedWorkbookName", "expectedSheetName", "expectedSelectionAddress") if plan or request
                                 else ("workbookName", "sheetName", "selectionAddress"))
     commands += f'''
 set currentAddress to get address {target} {_A1}
 if currentWorkbookName is not {workbook} or currentSheetName is not {sheet} or currentAddress is not {address} then {fail}'''
     if not reference:
         rows, cols = (plan.row_count, plan.column_count) if plan else ("selectedRowCount", "selectedColumnCount")
+        if request:
+            rows, cols = "reqRows", "reqCols"
         commands += f'''
 if (count of rows of {target}) is not {rows} then {fail}
 if (count of columns of {target}) is not {cols} then {fail}'''
-        if plan:
+        if request:
+            commands += f"\nif (my formulaMask({target}, {rows}, {cols})) is not expectedMaskText then {fail}"
+        elif plan:
             commands += f"\nif not (my formulaTopologyMatches({target}, {rows}, {cols}, expectedFormulaCount, countExpressions, expectedMaskText)) then {fail}"
-    on_error = fail if plan else f"if readFailed then {_failure(EXECUTION_FAILED)}\n{fail}"
+    on_error = fail if plan or request else f"if readFailed then {_failure(EXECUTION_FAILED)}\n{fail}"
     return _guard(commands, on_error)
 
 
@@ -664,7 +796,8 @@ _TOPOLOGY_HANDLER = f'''on formulaTopologyMatches(targetRange, targetRowCount, t
             end repeat
         end tell
         return selectedCount is expectedCount and plannedCount is expectedCount
-    on error
+    on error number errorNumber
+        {_AUTOMATION_ERROR}
         return (my formulaMask(targetRange, targetRowCount, targetColumnCount)) is expectedBits
     end try
 end formulaTopologyMatches'''
@@ -684,7 +817,8 @@ def _count_expressions(chunks):
 
 
 def _area_loop(name, chunks, commands):
-    specs = ", ".join(_chunk_literal(chunk) for chunk in chunks)
+    specs = (name + "Boxes" if chunks is None
+             else "{" + ", ".join(_chunk_literal(chunk) for chunk in chunks) + "}")
     # Coerce the list's address to text before passing it back to Excel.
     source = f"""set {name}AreaAddress to item 1 of spec as text
 set expectedRows to item 2 of spec as integer
@@ -695,7 +829,7 @@ if (count of columns of {name}Area) is not expectedColumns then {_failure(SELECT
     if name == "value":
         source += "\nset taggedValues to my taggedRangeValues(valueArea, expectedRows * expectedColumns)"
     source = _guard(source, _failure(EXECUTION_FAILED if name == "value" else SELECTION_CHANGED))
-    return f"set {name}AreaPayloads to {{}}\nrepeat with spec in {{{specs}}}\n" + indent(source + "\n" + commands, "    ") + "\nend repeat"
+    return f"set {name}AreaPayloads to {{}}\nrepeat with spec in {specs}\n" + indent(source + "\n" + commands, "    ") + "\nend repeat"
 
 
 def _formula_property(variable, modern, legacy, fallback):
@@ -708,9 +842,7 @@ def _initial_count(count, limit):
     return count
 
 
-def _build_formula_read_script(plan, *, value_chunks=None, formula_chunks=None, initial_value_characters=0,
-                               initial_formula_characters=0, include_character_counts=False):
-    fields = ", valueCharacterCount as text, formulaCharacterCount as text" if include_character_counts else ""
+def _area_commands():
     value_read = f'''set valueCharacterCount to valueCharacterCount + (my valueSize(taggedValues))
 if valueCharacterCount > {MAX_VALUE_CHARACTERS} then {_failure(TOO_MUCH_TEXT)}
 set end of valueAreaPayloads to {{valueAreaAddress, expectedRows as text, expectedColumns as text, taggedValues}}'''
@@ -726,6 +858,13 @@ on error
 end try
 if formulaCharacterCount > {MAX_FORMULA_CHARACTERS} then {_failure(TOO_MUCH_TEXT)}
 set end of formulaAreaPayloads to {{formulaAreaAddress, expectedRows as text, expectedColumns as text, a1Values, rcState, rcValues}}'''
+    return value_read, formula_read
+
+
+def _build_formula_read_script(plan, *, value_chunks=None, formula_chunks=None, initial_value_characters=0,
+                               initial_formula_characters=0, include_character_counts=False):
+    fields = ", valueCharacterCount as text, formulaCharacterCount as text" if include_character_counts else ""
+    value_read, formula_read = _area_commands()
     handlers = "\n".join((_FORMULA_MASK_HELPERS, _tagged_value_handlers(reference=False), _TOPOLOGY_HANDLER, _JOIN_HANDLER))
     return _script(handlers, f'''set expectedMaskText to "{"".join("1" if flag else "0" for flag in plan.mask)}"
 set expectedFormulaCount to {sum(plan.mask)}
@@ -821,15 +960,7 @@ def _reference_batches(requests):
     return tuple(batches)
 
 
-def _build_reference_read_script(plan, requests, *, initial_reference_characters=0, include_character_count=False):
-    fields = ", referenceValueCharacters as text" if include_character_count else ""
-    specs = ", ".join(_reference_request_literal(request) for request in requests)
-    handlers = _FLATTEN_ITEMS_HANDLER + "\n" + _tagged_value_handlers(reference=True)
-    # Decode workbook-controlled strings using AppleScript's string class outside Excel terminology.
-    preamble = _expected_identity(plan) + f"\nset referenceSpecs to {{{specs}}}"
-    return _script(handlers, f'''{_verify_selection(plan, before=True, reference=True)}
-set referenceValueCharacters to {_initial_count(initial_reference_characters, MAX_VALUE_CHARACTERS)}
-set referencePayloads to {{}}
+_REFERENCE_LOOP = f'''set referencePayloads to {{}}
 repeat with spec in referenceSpecs
     set ownerAddress to item 1 of spec as text
     set sheetName to item 2 of spec as text
@@ -854,7 +985,18 @@ repeat with spec in referenceSpecs
         {_AUTOMATION_ERROR}
         set end of referencePayloads to {{"unresolved"}} & identityFields
     end try
-end repeat
+end repeat'''
+
+
+def _build_reference_read_script(plan, requests, *, initial_reference_characters=0, include_character_count=False):
+    fields = ", referenceValueCharacters as text" if include_character_count else ""
+    specs = ", ".join(_reference_request_literal(request) for request in requests)
+    handlers = _FLATTEN_ITEMS_HANDLER + "\n" + _tagged_value_handlers(reference=True)
+    # Decode workbook-controlled strings using AppleScript's string class outside Excel terminology.
+    preamble = _expected_identity(plan) + f"\nset referenceSpecs to {{{specs}}}"
+    return _script(handlers, f'''{_verify_selection(plan, before=True, reference=True)}
+set referenceValueCharacters to {_initial_count(initial_reference_characters, MAX_VALUE_CHARACTERS)}
+{_REFERENCE_LOOP}
 {_verify_selection(plan, reference=True)}
 return {{"{REFERENCE_RESULT_STATUS}", expectedWorkbookName, expectedSheetName, expectedSelectionAddress, referencePayloads{fields}}}''', preamble)
 
@@ -1000,17 +1142,33 @@ def _cumulative_count(raw, previous, limit):
     return count
 
 
+def _identity(selection):
+    return selection.workbook, selection.sheet, selection.address
+
+
 def _read_formula_batches(run, plan):
+    def read(values, formulas, totals, include_counts):
+        def specs(chunks):
+            return tuple((chunk.address, chunk.row_count, chunk.column_count) for chunk in chunks)
+
+        return run(
+            lambda: _build_formula_read_script(
+                plan, value_chunks=values, formula_chunks=formulas,
+                initial_value_characters=totals[0], initial_formula_characters=totals[1],
+                include_character_counts=include_counts,
+            ),
+            "areas", *_identity(plan), plan.row_count, plan.column_count,
+            "".join("1" if bit else "0" for bit in plan.mask),
+            specs(values), specs(formulas), *totals, int(include_counts),
+        )
+
     batches = _formula_read_batches(plan)
     if len(batches) == 1:
-        return run(_build_formula_read_script(plan))
+        return read(*batches[0], (0, 0), False)
     combined = ([], [])
     chars = (0, 0)
     for values, formulas in batches:
-        script = _build_formula_read_script(plan, value_chunks=values, formula_chunks=formulas,
-                                            initial_value_characters=chars[0], initial_formula_characters=chars[1],
-                                            include_character_counts=True)
-        payload = _response(run(script), AREA_RESULT_STATUS, 10)
+        payload = _response(read(values, formulas, chars, True), AREA_RESULT_STATUS, 10)
         _match_identity(payload, plan)
         _require((_positive_int(payload[4]), _positive_int(payload[5])) ==
                  (plan.row_count, plan.column_count), SELECTION_CHANGED)
@@ -1025,64 +1183,226 @@ def _read_formula_batches(run, plan):
             str(plan.row_count), str(plan.column_count), *combined]
 
 
+def _reference_specs(batch):
+    return tuple(
+        (req.owner_address, req.target.sheet, req.target.address, req.target.row_count, req.target.column_count)
+        for req in batch
+    )
+
+
 def _read_reference_batches(run, plan, requests):
+    def read(batch, total, include_count):
+        return run(
+            lambda: _build_reference_read_script(
+                plan, batch, initial_reference_characters=total, include_character_count=include_count,
+            ),
+            "references", *_identity(plan), _reference_specs(batch), total, int(include_count),
+        )
+
     batches = _reference_batches(requests)
     if len(batches) == 1:
-        return run(_build_reference_read_script(plan, requests))
+        return read(requests, 0, False)
     combined = []
     chars = 0
     for batch in batches:
-        script = _build_reference_read_script(plan, batch, initial_reference_characters=chars, include_character_count=True)
-        payload = _response(run(script), REFERENCE_RESULT_STATUS, 6)
+        payload = _response(read(batch, chars, True), REFERENCE_RESULT_STATUS, 6)
         _match_identity(payload, plan)
         chars = _cumulative_count(payload[5], chars, MAX_VALUE_CHARACTERS)
         combined.extend(_sequence(payload[4], len(batch)))
     return [REFERENCE_RESULT_STATUS, plan.workbook, plan.sheet, plan.address, combined]
 
 
+class _SnapshotReader:
+    """Keep native code separate from the data-only protocol for user scripts."""
+
+    def __init__(self, executor, check_cancelled):
+        self.executor = executor
+        self.check_cancelled = check_cancelled
+        self.attached = getattr(executor, "uses_data_requests", False) is True
+        parallel = self.attached and getattr(executor, "parallel_reads", False) is True
+        self.batch_size = MAX_PARALLEL_FLOW_READS if parallel else 1
+
+    def __call__(self, make_script, *request):
+        _check_cancellation(self.check_cancelled)
+        try:
+            if not self.attached and getattr(self.executor, "supports_indexed_requests", False) is True:
+                # Reuse the fixed, compiled native reader on the live fallback.
+                # Keep areas on its specialized selection/topology check, and
+                # read direct references and flow inputs independently.
+                live = (request[0] in {"references", "inputs", "formats", "labels"}
+                        and getattr(self.executor, "flow_cache", None) is not None)
+                if live or request[:2] == ("root", "indexed") or request[0] in {"points", "table"}:
+                    return self.executor.run_indexed(request)
+            return self.executor.run(request if self.attached else make_script())
+        finally:
+            _check_cancellation(self.check_cancelled)
+
+    def read_group(self, requests):
+        # Only independent requests within one snapshot can overlap.
+        _require(1 < len(requests) <= self.batch_size)
+        _check_cancellation(self.check_cancelled)
+        try:
+            return _sequence(self.executor.run_group(requests), len(requests))
+        finally:
+            _check_cancellation(self.check_cancelled)
+
+
 def _read_snapshot(executor, read, check_cancelled=None):
     _check_cancellation(check_cancelled)
-    executor = executor or NSAppleScriptExecutor()
+    executor = executor or _excel_executor()
     _require(executor.is_excel_running(), EXCEL_NOT_RUNNING)
-
-    def run(script):
-        _check_cancellation(check_cancelled)
-        try:
-            return executor.run(script)
-        finally:
-            _check_cancellation(check_cancelled)
-
     try:
-        return read(run)
+        return read(_SnapshotReader(executor, check_cancelled))
     except ExcelFormulaError:
         raise
     except Exception:
         raise ExcelFormulaError(EXECUTION_FAILED) from None
 
 
-def _read_formulas(run):
-    plan = _parse_mask_result(run(EXCEL_MASK_SCRIPT))
-    selection = parse_excel_formula_result(_read_formula_batches(run, plan), plan)
+_ROOT_STATUS = "flow_root_v1"
+
+
+def _root_body(*, request=False):
+    # For one selected formula, the mask and the values belong to the
+    # same bounded request. A larger selection still uses the tiled reader.
+    only_mask = "not wantsRoot or " if request else ""
+    get_a1 = _formula_property("a1Values", "2122", "formula", _failure(EXECUTION_FAILED))
+    get_rc = _formula_property("rcValues", "F2rc", "formula r1c1", 'set rcState to "missing"\nset rcValues to ""')
+    return _MASK_BODY + f'''
+set maskResult to {_MASK_RESULT}
+if {only_mask}selectedCellCount is not 1 then return maskResult
+set readFailed to false
+set formulaArea to selectedRange
+set taggedValues to my taggedRangeValues(selectedRange, 1)
+if (my valueSize(taggedValues)) > {MAX_VALUE_CHARACTERS} then {_failure(TOO_MUCH_TEXT)}
+{get_a1}
+set rcState to "present"
+{get_rc}
+if (length of (a1Values as text)) + (length of (rcValues as text)) > {MAX_FORMULA_CHARACTERS} then {_failure(TOO_MUCH_TEXT)}
+if (get has formula of formulaArea) is not true then {_failure(SELECTION_CHANGED)}
+{_verify_selection(reference=True)}
+return {{"{_ROOT_STATUS}", maskResult, taggedValues, a1Values, rcState, rcValues}}'''
+
+
+def _root_script():
+    handlers = "\n".join((_FORMULA_MASK_HELPERS, _tagged_value_handlers(reference=False)))
+    return _script(handlers, _root_body())
+
+
+def _read_root(run, *, compact, payload=None):
+    if payload is None:
+        payload = run(_root_script, "root") if compact else run(lambda: EXCEL_MASK_SCRIPT, "mask")
+    if not _sequence(payload) or payload[0] != _ROOT_STATUS:
+        plan = _parse_mask_result(payload)
+        areas = _read_formula_batches(run, plan)
+    else:
+        _, mask, values, a1, state, rc = _sequence(payload, 6)
+        plan = _parse_mask_result(mask)
+        _require(plan.row_count == plan.column_count == 1)
+        shape = [plan.address, "1", "1"]
+        areas = [
+            AREA_RESULT_STATUS, plan.workbook, plan.sheet, *shape,
+            [[*shape, values]], [[*shape, a1, state, rc]],
+        ]
+    return plan, parse_excel_formula_result(areas, plan)
+
+
+def _first_flow_areas(selection, requests):
+    """Only pair unambiguous first-level inputs with a single small reference batch."""
+    from .converter.live_flow import MAX_CHARS, MAX_EDGES, MAX_NODES, MAX_REGIONS, Area, _areas
+
+    if len(selection.cells) != 1 or len(requests) > min(MAX_REGIONS, MAX_REFERENCE_BATCH_RANGES):
+        return ()
+    cell = selection.cells[0]
+    count = sum(req.target.row_count * req.target.column_count for req in requests)
+    if count > min(16, MAX_REFERENCE_BATCH_CELLS, MAX_NODES - 1, MAX_EDGES):
+        return ()
+    if len(cell.value or "") + len(cell.formula_a1 or "") > MAX_CHARS:
+        return ()
+    names = {selection.sheet.casefold(): selection.sheet}
+    root = (selection.sheet, selection.address.replace("$", ""))
+    originals = set()
+    points = {}
+    for req in requests:
+        target = req.target
+        if names.setdefault(target.sheet.casefold(), target.sheet) != target.sheet:
+            return ()
+        area = Area(target.sheet, *_rectangle_bounds(target.address))
+        originals.add(area)
+        for key in area.keys():
+            if key == root or key in points:
+                return ()
+            points[key] = None
+    areas = tuple(_areas(points))
+    # If coalescing would cross a reference boundary, a partial result could
+    # require a new read. Keep these cases on the ordinary sequential path.
+    return areas if set(areas) == originals else ()
+
+
+def _keep_first_inputs(cache, areas, payload, selection):
+    """Keep only accepted direct targets, in the traversal's exact batch order."""
+    from .converter.live_flow import _areas
+    from .excel_flow import _STATUS
+
+    _response(payload, _STATUS, 5)
+    _match_identity(payload, selection)
+    rows = _sequence(payload[4], len(areas))
+    by_area = {}
+    for area, row in zip(areas, rows):
+        _require(tuple(_sequence(row)[1:3]) == (area.sheet, area.address), SELECTION_CHANGED)
+        by_area[area] = row
+    accepted = tuple(_areas(
+        (ref.sheet, cell.address.replace("$", ""))
+        for ref in selection.cells[0].references for cell in ref.cells
+    ))
+    if accepted:
+        # Charge even unresolved rectangles to the physical read budget.
+        cache[accepted] = (areas, [*payload[:4], [by_area[area] for area in accepted]])
+
+
+def _read_formulas(run, *, compact=False, flow_prefetch=None, root=None):
+    # A single-cell request can carry its verified value and both formula
+    # dialects. This only consolidates reads, never adds a flow to plain XML.
+    plan, selection = root if root is not None else _read_root(run, compact=compact or run.attached)
     order = {}
     requests, complete, issues = _reference_read_plan(selection, order)
     if requests:
+        areas = ()
+        if flow_prefetch is not None and run.batch_size > 1 and all(complete.values()):
+            areas = _first_flow_areas(selection, requests)
+        if areas:
+            # Keep the two independent Excel reads: Value2 is authoritative
+            # for direct references and enrich() compares their types and values.
+            inputs, payload = run.read_group((
+                ("inputs", *_identity(plan), tuple((a.sheet, a.address, a.size) for a in areas)),
+                ("references", *_identity(plan), _reference_specs(requests), 0, 0),
+            ))
         try:
-            payload = _read_reference_batches(run, plan, requests)
-            return _parse_reference_result(payload, selection, requests, complete, issues, order)
+            if not areas:
+                payload = _read_reference_batches(run, plan, requests)
+            result = _parse_reference_result(payload, selection, requests, complete, issues, order)
         except _CancellationCheckError:
             raise
         except Exception as exc:
             if isinstance(exc, ExcelFormulaError) and (
-                exc.code in (SELECTION_CHANGED, AUTOMATION_DENIED, AUTOMATION_TIMEOUT)
+                exc.code in (SELECTION_CHANGED, CONNECTION_FAILED) or exc.code in _AUTOMATION_CODES.values()
                 or exc.code in CANCELLATION_ERROR_CODES
             ):
                 raise
             for request in requests:
                 _record_issue(issues, request.owner_addresses, "read_failed")
+        else:
+            if areas:
+                _keep_first_inputs(flow_prefetch, areas, inputs, result)
+            return result
     return _with_references(selection, order, {}, complete, issues)
 
 
-def read_selected_excel_formulas(executor: ExcelFormulaExecutor | None = None, *, check_cancelled=None) -> ExcelFormulaSelection:
+def read_selected_excel_formulas(executor: ExcelFormulaExecutor | None = None, *, check_cancelled=None,
+                                 include_flow=False) -> ExcelFormulaSelection:
+    if include_flow:
+        from .excel_flow import read_with_flow
+        return _read_snapshot(executor, read_with_flow, check_cancelled)
     return _read_snapshot(executor, _read_formulas, check_cancelled)
 
 
@@ -1107,6 +1427,12 @@ def _stable_snapshot(read, max_reads, check_cancelled=None):
     raise ExcelFormulaError(SELECTION_CHANGED)
 
 
-def read_stable_selected_excel_formulas(executor=None, *, max_reads=MAX_SNAPSHOT_READS, check_cancelled=None) -> ExcelFormulaSelection:
+def read_stable_selected_excel_formulas(executor=None, *, max_reads=MAX_SNAPSHOT_READS, check_cancelled=None,
+                                        include_flow=False) -> ExcelFormulaSelection:
+    executor = executor or _excel_executor()
+    if include_flow:
+        # One traversal. Each request checks the active selection, and
+        # overlapping cells must agree within this copy. Never retry a change.
+        return read_selected_excel_formulas(executor, include_flow=True, check_cancelled=check_cancelled)
     return _stable_snapshot(lambda: read_selected_excel_formulas(executor, check_cancelled=check_cancelled),
                             max_reads, check_cancelled)

@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 
 .venv/
+.venv-macos/
 build/
 dist/
 dist-assets/
@@ -20,3 +21,6 @@ assets/TableMark.iconset/
 
 # iCloud sync conflict copies (e.g. "foo 2.py")
 * 2.*
+
+# Optional, hash-verified XLSB runtime installed locally.
+/skills/tabledown-formula-trace/.runtime/

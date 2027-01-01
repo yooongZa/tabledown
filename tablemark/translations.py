@@ -2,11 +2,20 @@
 
 DEFAULT_LANGUAGE = "en"
 SUPPORTED_LANGUAGES = ("ko", "en")
+FLOW_HELP_KO = ("선택한 수식에서 최대 5단계의 계산 근거를 찾습니다. 선택 밖과 다른 시트(숨긴 시트 포함)의 중간값·수식·제목도 "
+                "포함될 수 있습니다. 제목은 추정이므로 공유 전에 출처와 내용을 확인하세요.")
+FLOW_HELP_EN = ("Trace up to five levels of inputs. Values, formulas, and inferred labels outside the selection "
+                "and on other sheets, including hidden sheets, may be included. Review before sharing.")
+FLOW_PARTIAL = ("수식을 복사했습니다. 확인하지 못한 계산 근거는 XML에 표시했습니다.",
+                "Copied the formulas. Gaps in the calculation are marked in the XML.")
+FLOW_PARTIAL_CALC = ("일부 계산 근거가 빠진 상태로 복사했습니다. Excel이 계산 중이므로 값이 달라질 수 있습니다.",
+                     "Some inputs are missing. Values may change while Excel finishes calculating.")
 _COMMON = {
     "menu.toggle": ("Tabledown 사용", "Use Tabledown"),
     "menu.copy_markdown": ("마크다운 복사", "Copy Markdown"),
     "menu.copy_xml": ("XML 변환 복사", "Copy as XML"),
     "menu.fill_blanks": ("그룹·분류 빈칸 채우기", "Fill group and category blanks"),
+    "menu.copy_excel_flow": ("수식과 계산 근거를 XML로 복사", "Copy formulas and inputs as XML"),
     "menu.language": ("언어", "Language"),
     "menu.language.ko": ("한국어", "한국어"),
     "menu.language.en": ("English", "English"),

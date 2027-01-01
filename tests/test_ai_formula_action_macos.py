@@ -34,13 +34,13 @@ class AiFormulaActionTests(unittest.TestCase):
                 side_effect=lambda callback, *args: callback(*args),
             ),
         ):
-            app.copy_selected_excel_formulas(None)
+            app.copy_selected_excel_flow(None)
 
     def test_formula_action_selects_compact_serializer_and_reads_once(self):
         app = self._app()
         selection = legacy_tests.AppFormulaActionTests._notice_selection(partial=False)
         with (
-            patch("tablemark.app.read_stable_selected_excel_formulas", return_value=selection) as reader,
+            legacy_tests.mock_flow_read(return_value=selection) as reader,
             patch("tablemark.app.formula_selection_to_ai_xml", return_value="<표범위 />") as compact,
             patch("tablemark.app.write_text_only_clipboard") as writer,
         ):
@@ -82,7 +82,7 @@ class AiFormulaActionTests(unittest.TestCase):
             calculation_mode="automatic", calculation_state="unavailable",
         )
         with (
-            patch("tablemark.app.read_stable_selected_excel_formulas", return_value=selection) as reader,
+            legacy_tests.mock_flow_read(return_value=selection) as reader,
             patch("tablemark.app.write_text_only_clipboard") as writer,
         ):
             self._run(app)
@@ -127,13 +127,13 @@ class AiFormulaActionTests(unittest.TestCase):
         with (
             patch("tablemark.app.clipboard_change_count", return_value=23),
             patch("tablemark.app.AppHelper.callAfter", side_effect=lambda cb, *args: queued.append((cb, args))),
-            patch("tablemark.app.read_stable_selected_excel_formulas") as reader,
+            legacy_tests.mock_flow_read() as reader,
         ):
-            app.copy_selected_excel_formulas(None)
-            self.assertEqual(app.copy_excel_formulas_item.title, t("menu.copy_excel_formulas_busy", "ko"))
-            for item in (app.copy_excel_formulas_item, app.copy_xml_item):
+            app.copy_selected_excel_flow(None)
+            self.assertEqual(app.copy_excel_flow_item.title, t("menu.copy_excel_flow_busy", "ko"))
+            for item in (app.copy_excel_flow_item, app.copy_xml_item):
                 item._menuitem.setEnabled_.assert_called_with(False)
-            app.copy_selected_excel_formulas(None)
+            app.copy_selected_excel_flow(None)
             app.copy_as_markdown(None)
             TabledownApp.copy_as_xml(app, None)
             self.assertEqual(len(queued), 1)
@@ -154,7 +154,7 @@ class AiFormulaActionTests(unittest.TestCase):
             app._stop_watcher.set()
             return selection
         with (
-            patch("tablemark.app.read_stable_selected_excel_formulas", side_effect=stop_after_read),
+            legacy_tests.mock_flow_read(side_effect=stop_after_read),
             patch("tablemark.app.formula_selection_to_ai_xml", return_value="<표범위 />"),
             patch("tablemark.app.write_text_only_clipboard") as writer,
         ):
@@ -177,7 +177,7 @@ class AiFormulaActionTests(unittest.TestCase):
             with self.subTest(target=target, code=code):
                 app = self._app()
                 with (
-                    patch("tablemark.app.read_stable_selected_excel_formulas", return_value=selection) as reader,
+                    legacy_tests.mock_flow_read(return_value=selection) as reader,
                     patch("tablemark.app.formula_selection_to_ai_xml", return_value="<표범위 />") as serializer,
                     patch("tablemark.app.write_text_only_clipboard") as writer,
                     patch("tablemark.app.log") as logger,
@@ -191,7 +191,7 @@ class AiFormulaActionTests(unittest.TestCase):
                 self.assertNotIn("private cell text", repr(logger.call_args_list))
                 self.assertFalse(app._explicit_export_lock.locked())
                 self.assertIsNone(app._explicit_export_active)
-                app.copy_excel_formulas_item._menuitem.setEnabled_.assert_called_with(True)
+                app.copy_excel_flow_item._menuitem.setEnabled_.assert_called_with(True)
 
     def test_partial_notice_only_after_verified_write_and_manual_retry(self):
         app = self._app()
@@ -203,7 +203,7 @@ class AiFormulaActionTests(unittest.TestCase):
             if len(events) == 1:
                 raise clipboard.ClipboardWriteError("content-free")
         with (
-            patch("tablemark.app.read_stable_selected_excel_formulas", return_value=selection),
+            legacy_tests.mock_flow_read(return_value=selection),
             patch("tablemark.app.formula_selection_to_ai_xml", return_value="<표범위 />"),
             patch("tablemark.app.write_text_only_clipboard", side_effect=write) as writer,
         ):
@@ -223,14 +223,14 @@ class AiFormulaActionTests(unittest.TestCase):
             patch("tablemark.app.AppHelper.callAfter", side_effect=RuntimeError("queue unavailable")),
             patch("tablemark.app.write_text_only_clipboard") as writer,
         ):
-            app.copy_selected_excel_formulas(None)
+            app.copy_selected_excel_flow(None)
         writer.assert_not_called()
         self.assertFalse(app._explicit_export_lock.locked())
         app.lang = "en"
         app._update_explicit_export_menu()
         self.assertEqual(app.copy_markdown_item.title, "Copy Markdown")
         self.assertEqual(app.copy_xml_item.title, "Copy as XML")
-        self.assertEqual(app.copy_excel_formulas_item.title, "Copy as XML with Formulas")
+        self.assertEqual(app.copy_excel_flow_item.title, "Copy formulas and inputs as XML")
 
 
 if __name__ == "__main__":

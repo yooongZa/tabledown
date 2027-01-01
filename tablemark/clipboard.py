@@ -1,5 +1,7 @@
 """Read and write macOS pasteboard formats without replacing newer copies."""
-from AppKit import NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeString
+from typing import Callable
+
+from AppKit import NSPasteboard, NSPasteboardItem, NSPasteboardTypeHTML, NSPasteboardTypeString
 from Foundation import NSData
 
 from .web_clipboard import MAC_WEB_CUSTOM_TYPE, with_markdown
@@ -28,8 +30,12 @@ class ClipboardChangedError(RuntimeError):
     """A newer clipboard generation owns the pasteboard."""
 
 
+class ClipboardReadError(OSError):
+    """A required source format is unavailable. Leave the pasteboard untouched."""
+
+
 class ClipboardWriteError(OSError):
-    """An explicit export could not be verified."""
+    """A write failed or required formats could not be verified."""
 
 
 def clipboard_change_count() -> int:
@@ -60,7 +66,12 @@ def read_clipboard() -> dict:
             return {"native_excel": True}
     result = {"generated": True} if has_generated_marker(pb) else {}
     for key, kind in (("html", NSPasteboardTypeHTML), ("text", NSPasteboardTypeString)):
-        if value := pb.stringForType_(kind):
+        value = pb.stringForType_(kind)
+        if value is None and key == "html" and LEGACY_HTML_TYPE in types:
+            value = pb.stringForType_(LEGACY_HTML_TYPE)
+        if value is None and key == "html" and types & HTML_TYPES:
+            raise ClipboardReadError("clipboard_html_unavailable")
+        if value:
             result[key] = str(value)
     return result
 
@@ -78,14 +89,36 @@ def _strings(text, html, markers):
 def write_clipboard(
     text: str | None = None, html: str | None = None, mark_generated: bool = False,
     drop_types: set[str] | None = None, *, expected_change_count: int | None = None,
-    markdown: str | None = None,
+    markdown: str | None = None, is_cancelled: Callable[[], bool] | None = None,
 ) -> None:
     pb = NSPasteboard.generalPasteboard()
     _check_generation(pb, expected_change_count)
     drop = drop_types or ()
+    # Item types are canonical UTIs. The board also lists legacy aliases
+    # (e.g. NSStringPboardType) which are invalid on an NSPasteboardItem.
+    advertised = set(map(str, pb.types() or ()))
+    types = dict.fromkeys(str(k) for item in pb.pasteboardItems() or () for k in item.types())
     preserved = {}
-    for kind in map(str, pb.types() or ()):
-        if kind not in drop and (data := pb.dataForType_(kind)) is not None:
+    required = set()
+    for canonical, legacy, replacement, key in (
+        (NSPasteboardTypeHTML, LEGACY_HTML_TYPE, html, "html"),
+        (NSPasteboardTypeString, LEGACY_STRING_TYPE, text, "text"),
+    ):
+        if replacement is not None or not ({canonical, legacy} & (advertised | types.keys())):
+            continue
+        data = pb.dataForType_(canonical)
+        if data is None and legacy in advertised:
+            data = pb.dataForType_(legacy)
+        if data is None:
+            _check_generation(pb, expected_change_count)
+            raise ClipboardReadError(f"clipboard_{key}_unavailable")
+        preserved[canonical] = data
+        required.add(canonical)
+    for kind in types:
+        if kind in drop or kind in STRING_TYPES or kind in HTML_TYPES:
+            continue
+        data = pb.dataForType_(kind)
+        if data is not None:
             preserved[kind] = data
 
     if markdown is not None:
@@ -93,59 +126,113 @@ def write_clipboard(
         custom = with_markdown(markdown, bytes(previous) if previous is not None else None)
         if custom is not None:
             preserved[MAC_WEB_CUSTOM_TYPE] = NSData.dataWithBytes_length_(custom, len(custom))
+            required.add(MAC_WEB_CUSTOM_TYPE)
 
-    values = _strings(text, html, GENERATED_MARKER_TYPES if mark_generated else {})
-    formats = list(preserved | values)
-    # Reading delayed formats can race another copy. Recheck just before clearing.
+    values = {}
+    if text is not None:
+        values[NSPasteboardTypeString] = text
+    if html is not None:
+        values[NSPasteboardTypeHTML] = html
+    if mark_generated:
+        values.update(GENERATED_MARKER_TYPES)
+
+    # Stage required formats while the source still exists. Some third-party
+    # types can be read from a board but cannot be added to a new item.
     _check_generation(pb, expected_change_count)
-    pb.clearContents()
-    pb.declareTypes_owner_(formats, None)
-    for kind, data in preserved.items():
-        if kind not in values:
-            pb.setData_forType_(data, kind)
-    for kind, value in values.items():
-        pb.setString_forType_(value, kind)
+    if is_cancelled is not None and is_cancelled():
+        raise ClipboardChangedError("cancelled")
+    generation = expected_change_count
+    try:
+        item = NSPasteboardItem.alloc().init()
+        for kind, data in preserved.items():
+            if kind in values:
+                continue
+            try:
+                accepted = item.setData_forType_(data, kind)
+            except Exception:
+                if kind in required:
+                    raise
+                continue
+            if not accepted and kind in required:
+                raise ClipboardWriteError("clipboard_write_failed")
+        for kind, value in values.items():
+            if not item.setString_forType_(value, kind):
+                raise ClipboardWriteError("clipboard_write_failed")
+        _check_generation(pb, expected_change_count)
+        if is_cancelled is not None and is_cancelled():
+            raise ClipboardChangedError("cancelled")
+        generation = pb.clearContents()
+        _check_generation(pb, generation)
+        if not pb.writeObjects_([item]):
+            raise ClipboardWriteError("clipboard_write_failed")
+        for kind, value in values.items():
+            if pb.stringForType_(kind) != value:
+                raise ClipboardWriteError("clipboard_write_failed")
+        for kind in required:
+            if pb.dataForType_(kind) != preserved[kind]:
+                raise ClipboardWriteError("clipboard_write_failed")
+        _check_generation(pb, generation)
+    except ClipboardChangedError:
+        raise
+    except Exception:
+        _check_generation(pb, generation)
+        raise ClipboardWriteError("clipboard_write_failed") from None
 
 
 def _write_export(text, html, mark_generated, expected):
     """Verify only the new export. Never retry after clearing the pasteboard."""
+    pb = None
+    generation = expected
     try:
         pb = NSPasteboard.generalPasteboard()
         _check_generation(pb, expected)
         values = _strings(text, html, EXPLICIT_EXPORT_MARKER_TYPES if mark_generated else {})
-        formats = list(values)
+        # Assemble every flavor before releasing the previous copy. AppKit
+        # exposes legacy aliases on the board, but the item accepts only UTIs.
+        item = NSPasteboardItem.alloc().init()
+        for kind, value in values.items():
+            if kind not in (LEGACY_STRING_TYPE, LEGACY_HTML_TYPE) and not item.setString_forType_(value, kind):
+                raise ClipboardWriteError("clipboard_write_failed")
         custom = with_markdown(text) if html is not None and mark_generated else None
         if custom is not None:
-            formats.append(MAC_WEB_CUSTOM_TYPE)
-        _check_generation(pb, expected)
-        pb.clearContents()
-        pb.declareTypes_owner_(formats, None)
-        for kind, value in values.items():
-            if pb.setString_forType_(value, kind) is False:
-                raise ClipboardWriteError("clipboard_write_failed")
-        if custom is not None:
             payload = NSData.dataWithBytes_length_(custom, len(custom))
-            if pb.setData_forType_(payload, MAC_WEB_CUSTOM_TYPE) is False:
+            if not item.setData_forType_(payload, MAC_WEB_CUSTOM_TYPE):
                 raise ClipboardWriteError("clipboard_write_failed")
+        _check_generation(pb, expected)
+        generation = pb.clearContents()
+        _check_generation(pb, generation)
+        if not pb.writeObjects_([item]):
+            raise ClipboardWriteError("clipboard_write_failed")
         for kind, value in values.items():
             actual = pb.stringForType_(kind)
             if actual is None or str(actual) != value:
                 raise ClipboardWriteError("clipboard_write_failed")
         if custom is not None and bytes(pb.dataForType_(MAC_WEB_CUSTOM_TYPE)) != custom:
             raise ClipboardWriteError("clipboard_write_failed")
+        _check_generation(pb, generation)
+        return generation
     except ClipboardChangedError:
         raise
     except Exception:
+        if pb is not None:
+            try:
+                _check_generation(pb, generation)
+            except ClipboardChangedError:
+                raise
+            except Exception:
+                pass  # A failed changeCount call cannot prove a competing copy.
         raise ClipboardWriteError("clipboard_write_failed") from None
 
 
 def write_table_clipboard(
     text: str, html: str, mark_generated: bool = True, *, expected_change_count: int | None = None,
-) -> None:
-    _write_export(text, html, mark_generated, expected_change_count)
+) -> int:
+    """Return the generation after verifying both text and Excel HTML."""
+    return _write_export(text, html, mark_generated, expected_change_count)
 
 
 def write_text_only_clipboard(
     text: str, mark_generated: bool = True, *, expected_change_count: int | None = None,
-) -> None:
-    _write_export(text, None, mark_generated, expected_change_count)
+) -> int:
+    """Return the generation whose contents were verified."""
+    return _write_export(text, None, mark_generated, expected_change_count)

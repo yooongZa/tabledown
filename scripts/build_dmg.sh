@@ -19,7 +19,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Tabledown"
-DIST="$ROOT/dist"
+DIST="${TABLEDOWN_DIST:-$ROOT/dist}"
 APP="$DIST/$APP_NAME.app"
 DMG="$DIST/$APP_NAME.dmg"
 ZIP="$DIST/$APP_NAME-notarized.zip"
@@ -35,6 +35,9 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 cd "$ROOT"
+PYTHON="${TABLEDOWN_PYTHON:-$ROOT/.venv-macos/bin/python}"
+if [[ -z "${TABLEDOWN_PYTHON:-}" && ! -x "$PYTHON" ]]; then PYTHON="$ROOT/.venv/bin/python"; fi
+mkdir -p "$DIST"
 
 SIGN_ID="${APP_SIGN_IDENTITY:-$(security find-identity -v | awk -F'"' '/Developer ID Application:/{print $2; exit}')}"
 if [[ -z "$SIGN_ID" ]]; then
@@ -43,27 +46,11 @@ if [[ -z "$SIGN_ID" ]]; then
 fi
 echo "Signing identity: $SIGN_ID"
 
-# 1. Fresh py2app build
-rm -rf "$ROOT/build" "$APP" "$DMG" "$ZIP"
-COPYFILE_DISABLE=1 .venv/bin/python setup.py py2app
-
-# 2. Stage outside the iCloud-synced tree. iCloud reattaches a
-#    com.apple.FinderInfo xattr to the bundle, which makes codesign fail with
-#    "resource fork, Finder information, or similar detritus not allowed".
+# Build and sign outside synced folders to avoid FinderInfo attributes.
 APP_STAGE="$STAGE/$APP_NAME.app"
-ditto --noextattr --noacl "$APP" "$APP_STAGE"
-xattr -cr "$APP_STAGE"
-
-# 3. Sign nested Mach-O files first, then the bundle, with hardened runtime
-#    and a secure timestamp (both required for notarization).
-while IFS= read -r -d '' file_path; do
-  if file "$file_path" | grep -q 'Mach-O'; then
-    /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$file_path"
-  fi
-done < <(find "$APP_STAGE/Contents" -type f -print0)
-/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" \
+"$PYTHON" scripts/macos_bundle.py build "$APP_STAGE"
+"$PYTHON" scripts/macos_bundle.py sign --identity "$SIGN_ID" \
   --entitlements "$ENTITLEMENTS" "$APP_STAGE"
-/usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_STAGE"
 
 # 4. Notarize the app: submit the zipped app and wait for Apple's verdict.
 NOTARIZE_ZIP="$STAGE/notarize.zip"
@@ -74,6 +61,7 @@ xcrun notarytool submit "$NOTARIZE_ZIP" "${NOTARY_AUTH[@]}" --wait
 #    build the distribution zip from it (zips can't be stapled — the app
 #    inside carries the ticket).
 xcrun stapler staple "$APP_STAGE"
+rm -rf "$APP" "$ZIP"
 ditto --noextattr --noacl "$APP_STAGE" "$APP"
 ditto -c -k --keepParent --norsrc --noextattr --noqtn "$APP_STAGE" "$ZIP"
 

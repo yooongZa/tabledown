@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 import plistlib
 import threading
@@ -22,6 +23,7 @@ from tablemark.excel_formula import (
     AUTOMATION_DENIED,
     EXCEL_MASK_SCRIPT,
     EXCEL_NOT_RUNNING,
+    EXCEL_UNREACHABLE,
     EXECUTION_FAILED,
     INVALID_RESPONSE,
     MASK_RESULT_STATUS,
@@ -469,6 +471,9 @@ class ExcelFormulaReaderTests(unittest.TestCase):
         self.assertNotIn("get value of targetRange", reference_source)
         self.assertIn('set end of taggedValues to {"number", rawValue}', reference_source)
         self.assertIn("on excelReferenceErrorText", reference_source)
+        self.assertIn("on errorFlagsForBlanks", reference_source)
+        self.assertIn('evaluate name ("ISERROR(" & testAddress & ")")', reference_source)
+        self.assertIn("if my isConstantError(targetRange, i, errorFlags)", reference_source)
         self.assertIn(
             'evaluate name ("ERROR.TYPE(" & targetAddress & ")")',
             reference_source,
@@ -535,6 +540,19 @@ class ExcelFormulaReaderTests(unittest.TestCase):
             ("dynamic_reference",),
         )
         self.assertEqual(len(executor.sources), 2)
+
+    def test_losing_excel_during_reference_read_stops_both_formula_commands(self):
+        for trace in (False, True):
+            executor = Mock()
+            executor.is_excel_running.return_value = True
+            executor.run.side_effect = [
+                mask_payload(address="$A$1", mask="1"),
+                area_payload([single_area("=Sheet2!A1")], value_areas=[value_area(["10"])]),
+                ExcelFormulaError(EXCEL_UNREACHABLE),
+            ]
+            with self.subTest(trace=trace), self.assertRaisesRegex(ExcelFormulaError, EXCEL_UNREACHABLE):
+                read_stable_selected_excel_formulas(executor, include_flow=trace)
+            self.assertEqual(executor.run.call_count, 3)
 
     def test_unavailable_static_reference_keeps_formula_and_marks_partial(self):
         first = mask_payload(address="$A$1", mask="1")
@@ -1122,6 +1140,52 @@ class ExcelFormulaReaderTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_FORMULA", str(caught.exception))
 
 
+class LiveCalculationFlowTests(unittest.TestCase):
+    def test_formats_are_sheet_qualified_and_checked_against_snapshot(self):
+        from tablemark.excel_flow import _build, _parse
+        from tablemark.converter.live_flow import Area
+        s = ExcelFormulaSelection("Test-Excel.xlsx", "요약", "$A$1", 1, 1, ())
+        a = Area("숨은 시트", 9, 21, 9, 22)
+        code = _build(s, [a], False, formats=True)
+        self.assertIn("get number format of cell i of formulaArea", code)
+        self.assertIn("worksheet sheetName of selectedWorkbook", code)
+        self.assertNotIn(s.workbook, code)
+        self.assertNotIn(a.sheet, code)
+        ok, error = NSAppleScript.alloc().initWithSource_(code).compileAndReturnError_(None)
+        self.assertTrue(ok, error)
+        raw = ["calculation_flow_v1", s.workbook, s.sheet, s.address,
+               [["ok", a.sheet, a.address, ["General", "0.0%"]]]]
+        self.assertEqual(_parse(raw, s, [a], False, formats=True),
+                         {(a.sheet, "U9"): "General", (a.sheet, "V9"): "0.0%"})
+        raw[4][0][1] = "다른 시트"
+        with self.assertRaisesRegex(ExcelFormulaError, SELECTION_CHANGED):
+            _parse(raw, s, [a], False, formats=True)
+
+    def test_compiled_reads_pin_worksheet_and_check_blanks_without_embedding_names(self):
+        from tablemark.excel_flow import _build, _parse
+        from tablemark.converter.live_flow import Area, CalendarValue
+        s = ExcelFormulaSelection("Test-Excel.xlsx", "요약", "$A$1", 1, 1, ())
+        a = Area('Sheet "7"', 2, 2, 2, 3)
+        for flag in (True, False):
+            code = _build(s, [a], flag)
+            self.assertNotIn(s.workbook, code)
+            self.assertNotIn(a.sheet, code)
+            self.assertIn("worksheet sheetName of selectedWorkbook", code)
+            self.assertIn("external true", code)
+            if flag:
+                self.assertIn("ISBLANK(", code)
+                self.assertIn("dateSerials to my flatItems(get value2 of formulaArea)", code)
+                self.assertNotIn("get value2 of cell i of formulaArea", code)
+            ok, error = NSAppleScript.alloc().initWithSource_(code).compileAndReturnError_(None)
+            self.assertTrue(ok, error)
+        raw = ["calculation_flow_v1", s.workbook, s.sheet, s.address,
+               [["ok", a.sheet, a.address, [["D", "2026", "7", "1", "46204"], "X"]]]]
+        self.assertEqual(list(_parse(raw, s, [a], True).values()), [CalendarValue("2026-07-01", "46204"), False])
+        raw[4][0][2] = "$C$1:$D$1"
+        with self.assertRaisesRegex(ExcelFormulaError, SELECTION_CHANGED):
+            _parse(raw, s, [a], True)
+
+
 class StableExcelFormulaReaderTests(unittest.TestCase):
     @staticmethod
     def _selection(
@@ -1255,10 +1319,26 @@ class FakePasteboard:
         self.clear_count += 1
         self.change_count += 1
         self.values = {}
+        return self.change_count
 
-    def declareTypes_owner_(self, types, owner):
-        self.declared_types = list(types)
-        self.owner = owner
+    def writeObjects_(self, items):
+        # Model AppKit expanding canonical UTIs to legacy board aliases.
+        item, = items
+        aliases = {clipboard.NSPasteboardTypeString: clipboard.LEGACY_STRING_TYPE,
+                   clipboard.NSPasteboardTypeHTML: clipboard.LEGACY_HTML_TYPE}
+        self.declared_types = list(item.types())
+        for kind in item.types():
+            if kind == clipboard.MAC_WEB_CUSTOM_TYPE:
+                self.values[str(kind)] = item.dataForType_(kind)
+                continue
+            value = item.stringForType_(kind)
+            if not self.setString_forType_(value, kind):
+                return False
+            if kind in aliases:
+                self.declared_types.append(aliases[kind])
+                if not self.setString_forType_(value, aliases[kind]):
+                    return False
+        return True
 
     def setString_forType_(self, value, pb_type):
         self.values[str(pb_type)] = value
@@ -1269,6 +1349,9 @@ class FakePasteboard:
 
     def changeCount(self):
         return self.change_count
+
+    def pasteboardItems(self):
+        return [self] if self.values else []
 
     def types(self):
         return list(self.values)
@@ -1407,6 +1490,18 @@ class TextOnlyClipboardTests(unittest.TestCase):
             clipboard.write_text_only_clipboard("<표 />")
 
 
+@contextmanager
+def mock_flow_read(**options):
+    """Finish a single batched read synchronously without opening Excel."""
+    reader = Mock(**options)
+
+    def begin(check, publish, *, analysis_progress):
+        publish(reader(check_cancelled=check), None)
+
+    with patch("tablemark.excel_flow.start_batched_read", side_effect=begin):
+        yield reader
+
+
 class AppFormulaActionTests(unittest.TestCase):
     @staticmethod
     def _app(lang="en"):
@@ -1421,15 +1516,17 @@ class AppFormulaActionTests(unittest.TestCase):
             _explicit_export_lock=threading.Lock(),
             _explicit_export_active=None,
             _shortcut_timer=None,
+            _flash_timer=None,
+            _copy_progress=Mock(),
             _stop_watcher=threading.Event(),
             copy_xml_item=SimpleNamespace(title="", _menuitem=Mock()),
-            copy_excel_formulas_item=SimpleNamespace(title="", _menuitem=Mock()),
+            copy_excel_flow_item=SimpleNamespace(title="", _menuitem=Mock()),
             copy_markdown_item=SimpleNamespace(title="", _menuitem=Mock()),
         )
         for name in (
             "copy_as_markdown",
             "copy_as_xml",
-            "copy_selected_excel_formulas",
+            "copy_selected_excel_flow",
             "_start_explicit_export",
             "_run_explicit_export",
             "_perform_explicit_export",
@@ -1450,7 +1547,62 @@ class AppFormulaActionTests(unittest.TestCase):
                 side_effect=lambda callback, *args: callback(*args),
             ),
         ):
-            app.copy_selected_excel_formulas(None)
+            app.copy_selected_excel_flow(None)
+
+    def test_menu_and_shortcut_share_one_flow_command_in_both_languages(self):
+        from tablemark.app import TabledownApp
+
+        with (
+            patch.object(TabledownApp, "_clear_stale_status_item_visibility"),
+            patch("tablemark.app.resolve_language", return_value="ko"),
+            patch("tablemark.app.load_fill_blanks", return_value=False),
+            patch("tablemark.app.load_welcome_shown", return_value=True),
+            patch("tablemark.app.login_item.is_supported", return_value=False),
+            patch("tablemark.app.clipboard_change_count", return_value=0),
+            patch("tablemark.app.threading.Thread"),
+            patch("tablemark.app.GlobalHotkeys"),
+        ):
+            app = TabledownApp()
+        self.assertFalse(hasattr(app, "formula_flow_item"))
+        self.assertEqual(app.copy_excel_flow_item._menuitem.keyEquivalent(), ",")
+        for language in ("ko", "en"):
+            with self.subTest(language=language):
+                app.lang = language
+                app._apply_language()
+                top = list(app.menu._menu.itemArray())
+                commands = ("toggle", "copy_markdown", "copy_xml", "copy_excel_flow")
+                self.assertEqual([i.title() for i in top[:4]], [t("menu." + key, language) for key in commands])
+                self.assertTrue(top[4].isSeparatorItem())
+                for item, key in zip(top[1:4], commands[1:], strict=True):
+                    self.assertIn(item.title(), t("help.message", language))
+                    self.assertEqual(item.toolTip(), t(f"menu.{key}_tooltip", language))
+                old = "수식 포함 XML 변환 복사" if language == "ko" else "Copy as XML with Formulas"
+                self.assertNotIn(old, [item.title() for item in top])
+                self.assertNotIn(old, t("help.message", language))
+                self.assertIn("숨긴 시트" if language == "ko" else "hidden sheets",
+                              app.copy_excel_flow_item._menuitem.toolTip())
+                self.assertNotIn("계산 근거 포함" if language == "ko" else "Trace formulas in Settings",
+                                 t("help.message", language))
+        with (
+            patch.object(app, "_start_explicit_export") as start,
+            patch.object(app, "_show_shortcut"),
+            patch("tablemark.app.excel_is_frontmost", return_value=True),
+        ):
+            app.copy_excel_flow_item.callback(None)
+            app._copy_selected_excel_formulas_from_hotkey(None)
+            self.assertEqual(start.call_args_list, [call("flow"), call("flow")])
+
+        # Opening a status menu triggers AppKit validation, even if the app
+        # has just called setEnabled_(False) on each individual item.
+        self.assertFalse(app.menu._menu.autoenablesItems())
+        for kind in ("flow", "table", "markdown", None):
+            app._set_explicit_export_busy(kind)
+            app.menu._menu.update()
+            for item in (app.copy_markdown_item, app.copy_xml_item,
+                         app.copy_excel_flow_item):
+                self.assertEqual(item._menuitem.isEnabled(), kind is None)
+            for item in (app.settings_item, app.help_item, app.quit_item):
+                self.assertTrue(item._menuitem.isEnabled())
 
     def test_formula_action_uses_ctrl_comma_globally_and_in_menu(self):
         from AppKit import NSCommandKeyMask, NSControlKeyMask
@@ -1470,7 +1622,7 @@ class AppFormulaActionTests(unittest.TestCase):
         ):
             app = TabledownApp()
 
-        self.assertEqual(app.copy_excel_formulas_item._menuitem.keyEquivalent(), ",")
+        self.assertEqual(app.copy_excel_flow_item._menuitem.keyEquivalent(), ",")
         self.assertEqual(
             app.copy_xml_item.title,
             "Copy as XML",
@@ -1478,12 +1630,12 @@ class AppFormulaActionTests(unittest.TestCase):
         self.assertEqual(app.copy_xml_item._menuitem.keyEquivalent(), "x")
         self.assertEqual(app.copy_markdown_item.title, "Copy Markdown")
         self.assertEqual(app.copy_markdown_item._menuitem.keyEquivalent(), "")
-        self.assertEqual(app.copy_excel_formulas_item.title, "Copy as XML with Formulas")
+        self.assertEqual(app.copy_excel_flow_item.title, "Copy formulas and inputs as XML")
         menu_titles = [getattr(item, "title", None) for item in app.menu.values()]
         copy_titles = [title for title in menu_titles if title and title.startswith("Copy")]
         self.assertEqual(
             copy_titles,
-            ["Copy Markdown", "Copy as XML", "Copy as XML with Formulas"],
+            ["Copy Markdown", "Copy as XML", "Copy formulas and inputs as XML"],
         )
         self.assertNotIn("Copy compact XML for AI", menu_titles)
         self.assertFalse(hasattr(app, "copy_ai_formulas_item"))
@@ -1493,7 +1645,7 @@ class AppFormulaActionTests(unittest.TestCase):
             NSCommandKeyMask | NSControlKeyMask,
         )
         self.assertEqual(
-            app.copy_excel_formulas_item._menuitem.keyEquivalentModifierMask(),
+            app.copy_excel_flow_item._menuitem.keyEquivalentModifierMask(),
             NSControlKeyMask,
         )
         self.assertEqual(
@@ -1513,18 +1665,19 @@ class AppFormulaActionTests(unittest.TestCase):
 
     def test_formula_menu_and_error_translations_exist(self):
         menu_labels = {
-            "ko": ("마크다운 복사", "XML 변환 복사", "수식 포함 XML 변환 복사"),
-            "en": ("Copy Markdown", "Copy as XML", "Copy as XML with Formulas"),
+            "ko": ("마크다운 복사", "XML 변환 복사", "수식과 계산 근거를 XML로 복사"),
+            "en": ("Copy Markdown", "Copy as XML", "Copy formulas and inputs as XML"),
         }
         for language, expected in menu_labels.items():
             self.assertEqual(
                 tuple(t(key, language) for key in (
-                    "menu.copy_markdown", "menu.copy_xml", "menu.copy_excel_formulas",
+                    "menu.copy_markdown", "menu.copy_xml", "menu.copy_excel_flow",
                 )),
                 expected,
             )
         error_codes = (
             EXCEL_NOT_RUNNING,
+            EXCEL_UNREACHABLE,
             NO_SELECTION,
             MULTIPLE_AREAS,
             TOO_MANY_CELLS,
@@ -1540,15 +1693,13 @@ class AppFormulaActionTests(unittest.TestCase):
             "output_too_large",
         )
         for language in ("ko", "en"):
-            self.assertIn(t("menu.copy_excel_formulas", language), t("help.message", language))
+            self.assertIn(t("menu.copy_excel_flow", language), t("help.message", language))
             self.assertIn("⌃,", t("help.message", language))
             for code in error_codes:
                 key = f"formula.error.{code}"
                 self.assertNotEqual(t(key, language), key)
 
     def test_action_writes_xml_and_flashes_success(self):
-        from tablemark.app import TabledownApp
-
         selection = ExcelFormulaSelection(
             "Book.xlsx",
             "Sheet1",
@@ -1559,7 +1710,7 @@ class AppFormulaActionTests(unittest.TestCase):
         )
         fake_app = self._app("en")
         with (
-            patch("tablemark.app.read_stable_selected_excel_formulas", return_value=selection),
+            mock_flow_read(return_value=selection),
             patch("tablemark.app.write_text_only_clipboard") as writer,
             patch("tablemark.app.log"),
         ):
@@ -1606,7 +1757,7 @@ class AppFormulaActionTests(unittest.TestCase):
                     events = []
                     app._safe_alert.side_effect = lambda *_: events.append("notice")
                     with (
-                        patch("tablemark.app.read_stable_selected_excel_formulas", return_value=selection),
+                        mock_flow_read(return_value=selection),
                         patch("tablemark.app.write_text_only_clipboard", side_effect=lambda *_, **__: events.append("write")) as writer,
                         patch("tablemark.app.log") as logger,
                     ):
@@ -1643,7 +1794,7 @@ class AppFormulaActionTests(unittest.TestCase):
             with self.subTest(code=code):
                 app = self._app("ko")
                 with (
-                    patch("tablemark.app.read_stable_selected_excel_formulas", return_value=self._notice_selection()),
+                    mock_flow_read(return_value=self._notice_selection()),
                     patch("tablemark.app.write_text_only_clipboard", side_effect=error_class("content-free")),
                     patch("tablemark.app.log"),
                 ):
@@ -1658,7 +1809,7 @@ class AppFormulaActionTests(unittest.TestCase):
     def test_copy_notice_is_suppressed_when_quitting(self):
         app = self._app("ko")
         with (
-            patch("tablemark.app.read_stable_selected_excel_formulas", return_value=self._notice_selection()),
+            mock_flow_read(return_value=self._notice_selection()),
             patch("tablemark.app.write_text_only_clipboard", side_effect=lambda *_, **__: app._stop_watcher.set()),
             patch("tablemark.app.log"),
         ):
@@ -1670,7 +1821,7 @@ class AppFormulaActionTests(unittest.TestCase):
     def test_partial_copy_can_be_retried_after_write_failure(self):
         app = self._app("ko")
         with (
-            patch("tablemark.app.read_stable_selected_excel_formulas", return_value=self._notice_selection()),
+            mock_flow_read(return_value=self._notice_selection()),
             patch("tablemark.app.write_text_only_clipboard", side_effect=[clipboard.ClipboardWriteError("content-free"), None]) as writer,
             patch("tablemark.app.log"),
         ):
@@ -1687,14 +1838,9 @@ class AppFormulaActionTests(unittest.TestCase):
         self.assertFalse(app._explicit_export_lock.locked())
 
     def test_action_localizes_content_free_error(self):
-        from tablemark.app import TabledownApp
-
         fake_app = self._app("ko")
         with (
-            patch(
-                "tablemark.app.read_stable_selected_excel_formulas",
-                side_effect=ExcelFormulaError(TOO_FRAGMENTED),
-            ),
+            mock_flow_read(side_effect=ExcelFormulaError(TOO_FRAGMENTED)),
             patch("tablemark.app.write_text_only_clipboard") as writer,
             patch("tablemark.app.log") as logger,
         ):
@@ -1719,10 +1865,7 @@ class AppFormulaActionTests(unittest.TestCase):
         )
         fake_app = self._app("ko")
         with (
-            patch(
-                "tablemark.app.read_stable_selected_excel_formulas",
-                return_value=selection,
-            ),
+            mock_flow_read(return_value=selection),
             patch(
                 "tablemark.app.formula_selection_to_ai_xml",
                 side_effect=FormulaXmlTooLargeError("content-free"),
@@ -1752,10 +1895,7 @@ class AppFormulaActionTests(unittest.TestCase):
         )
         fake_app = self._app("ko")
         with (
-            patch(
-                "tablemark.app.read_stable_selected_excel_formulas",
-                return_value=selection,
-            ),
+            mock_flow_read(return_value=selection),
             patch(
                 "tablemark.app.write_text_only_clipboard",
                 side_effect=clipboard.ClipboardWriteError("content-free"),

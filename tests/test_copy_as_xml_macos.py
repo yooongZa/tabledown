@@ -6,7 +6,7 @@ import threading
 import unittest
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from tablemark.app import TabledownApp
 from tablemark.clipboard import ClipboardChangedError, ClipboardWriteError
@@ -35,6 +35,10 @@ def selection(values=("상품", "값", "사과", "2")):
 
 
 class CopyAsXmlActionTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the synchronous, approved-reader callback with synthetic data.
+        self.enterContext(patch("tablemark.app._excel_executor", return_value=SimpleNamespace(uses_data_requests=True)))
+
     @staticmethod
     def _app():
         app = SimpleNamespace(
@@ -44,12 +48,14 @@ class CopyAsXmlActionTests(unittest.TestCase):
             _explicit_export_lock=threading.Lock(),
             _explicit_export_active=None,
             _shortcut_timer=None,
+            _flash_timer=None,
+            _copy_progress=Mock(),
             _stop_watcher=threading.Event(),
             _clipboard_table_model=TabledownApp._clipboard_table_model,
             _flash_icon_success=Mock(),
             _safe_alert=Mock(),
             copy_xml_item=SimpleNamespace(title="", _menuitem=Mock()),
-            copy_excel_formulas_item=SimpleNamespace(title="", _menuitem=Mock()),
+            copy_excel_flow_item=SimpleNamespace(title="", _menuitem=Mock()),
             copy_markdown_item=SimpleNamespace(title="", _menuitem=Mock()),
         )
         for name in (
@@ -80,11 +86,61 @@ class CopyAsXmlActionTests(unittest.TestCase):
         ):
             app.copy_as_xml(None)
 
+    def test_direct_read_returns_to_event_loop_and_checks_generation_before_main_thread_write(self):
+        from Foundation import NSDate, NSRunLoop, NSThread
+
+        for changed in (False, True):
+            app = self._app()
+            release = threading.Event()
+            processing = threading.Event()
+            observed = []
+
+            def read(**kwargs):
+                observed.append(("read", bool(NSThread.isMainThread())))
+                processing.set()
+                if not release.wait(2):
+                    raise RuntimeError("timeout")
+                return selection()
+
+            def write(*args, **kwargs):
+                observed.append(("write", bool(NSThread.isMainThread())))
+                return 18
+
+            with (
+                self.subTest(changed=changed),
+                patch("tablemark.app._excel_executor", return_value=SimpleNamespace()),
+                patch("tablemark.app.clipboard_change_count", return_value=17) as generation,
+                patch("tablemark.app.read_selected_excel_table", side_effect=read),
+                patch("tablemark.app.write_text_only_clipboard", side_effect=write),
+                patch("tablemark.app.AppHelper.callAfter", side_effect=lambda fn, *args: fn(*args)),
+                patch("tablemark.app.log"),
+            ):
+                try:
+                    app.copy_as_xml(None)
+                    self.assertTrue(processing.wait(1))
+                    self.assertTrue(app._explicit_export_lock.locked())
+                    self.assertEqual(observed, [("read", False)])
+                    if changed:
+                        generation.return_value = 18
+                finally:
+                    release.set()
+                end = NSDate.dateWithTimeIntervalSinceNow_(2)
+                while app._explicit_export_lock.locked() and end.timeIntervalSinceNow() > 0:
+                    NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.01))
+                self.assertFalse(app._explicit_export_lock.locked())
+                if changed:
+                    self.assertEqual(observed, [("read", False)])
+                    app._flash_icon_success.assert_not_called()
+                    app._safe_alert.assert_called_once_with("Tabledown", t("table.error.clipboard_changed", "ko"))
+                else:
+                    self.assertEqual(observed, [("read", False), ("write", True)])
+                    app._copy_progress.show.assert_called_with("copy_ready", "ko", generation=18)
+
     def test_success_reads_excel_selection_without_reading_clipboard(self):
         app = self._app()
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=selection(),
             ) as reader,
             patch("tablemark.app.read_clipboard") as clipboard_reader,
@@ -95,13 +151,18 @@ class CopyAsXmlActionTests(unittest.TestCase):
             self._run(app)
 
         xml = text_only_writer.call_args.args[0]
+        self.assertEqual(app._copy_progress.show.call_args_list, [
+            call("xml_pending", "ko"),
+            call("copy_ready", "ko", generation=text_only_writer.return_value),
+        ])
         self.assertTrue(xml.startswith("<표 "))
         self.assertIn('형식버전="2"', xml)
         self.assertIn('통합문서="Book.xlsx"', xml)
         self.assertIn('주소="$A$1:$B$2"', xml)
         self.assertIn('병합범위=""', xml)
         self.assertIn('<열 n="상품">사과</열>', xml)
-        reader.assert_called_once_with()
+        reader.assert_called_once()
+        self.assertTrue(callable(reader.call_args.kwargs["check_cancelled"]))
         clipboard_reader.assert_not_called()
         text_only_writer.assert_called_once_with(
             xml,
@@ -127,7 +188,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         )
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=header_only,
             ),
             patch("tablemark.app.write_text_only_clipboard") as writer,
@@ -156,7 +217,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
                 app = self._app()
                 with (
                     patch(
-                        "tablemark.app.read_stable_selected_excel_table",
+                        "tablemark.app.read_selected_excel_table",
                         side_effect=ExcelFormulaError(code),
                     ),
                     patch("tablemark.app.write_text_only_clipboard") as writer,
@@ -177,7 +238,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         app = self._app()
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=selection(),
             ),
             patch(
@@ -189,6 +250,8 @@ class CopyAsXmlActionTests(unittest.TestCase):
             self._run(app)
 
         app._flash_icon_success.assert_not_called()
+        app._copy_progress.show.assert_called_once_with("xml_pending", "ko")
+        self.assertEqual(app._copy_progress.mock_calls[-1], call.hide())
         logger.assert_called_once_with(
             "copy selected Excel table as XML failed: OSError"
         )
@@ -201,7 +264,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         app = self._app()
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=selection(),
             ),
             patch(
@@ -225,7 +288,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         app = self._app()
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=selection(),
             ),
             patch(
@@ -252,7 +315,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         invalid = selection(("상품", "값", "사과", "bad\x01value"))
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=invalid,
             ),
             patch("tablemark.app.write_text_only_clipboard") as writer,
@@ -323,7 +386,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
 
         class ExportStartsOnEnter:
             def __enter__(inner_self):
-                app._explicit_export_active = "formulas"
+                app._explicit_export_active = "flow"
 
             def __exit__(inner_self, exc_type, exc, traceback):
                 return False
@@ -343,7 +406,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         for frontmost, started in ((False, False), (True, True), (None, True)):
             for action, kind in (
                 (TabledownApp._copy_as_xml_from_hotkey, "table"),
-                (TabledownApp._copy_selected_excel_formulas_from_hotkey, "formulas"),
+                (TabledownApp._copy_selected_excel_formulas_from_hotkey, "flow"),
             ):
                 with self.subTest(frontmost=frontmost, kind=kind):
                     app = SimpleNamespace(
@@ -374,7 +437,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         app = self._app()
         app._show_shortcut("⌃,")
         first = app._shortcut_timer
-        app._set_explicit_export_busy("formulas")
+        app._set_explicit_export_busy("flow")
         self.assertEqual(app.title, "⌃,")
         app._set_explicit_export_busy(None)
         self.assertEqual(app.title, "⌃,")
@@ -387,7 +450,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
 
     def test_toggle_feedback_returns_to_busy_indicator_during_export(self):
         app = self._app()
-        app._set_explicit_export_busy("formulas")
+        app._set_explicit_export_busy("flow")
         app.toggle = Mock()
         TabledownApp._toggle_from_hotkey(app, None)
         self.assertEqual(app.title, "⌃⌘T")
@@ -401,12 +464,102 @@ class CopyAsXmlActionTests(unittest.TestCase):
         with patch("tablemark.app.NSTimer") as timers, patch("tablemark.app.log"):
             timers.scheduledTimerWithTimeInterval_repeats_block_.side_effect = RuntimeError
             TabledownApp._copy_selected_excel_formulas_from_hotkey(app, None)
-        app._start_hotkey_export.assert_called_once_with("formulas")
+        app._start_hotkey_export.assert_called_once_with("flow")
         self.assertIsNone(app._shortcut_timer)
+
+    def test_reentrant_alert_can_schedule_a_new_export_without_releasing_its_lock(self):
+        for outcome, code in (("notice", "references"), ("error", "execution_failed")):
+            app = self._app()
+            app._explicit_export_lock.acquire()
+            app._set_explicit_export_busy("table")
+
+            def on_alert(*_):
+                self.assertIsNone(app._explicit_export_active)
+                self.assertFalse(app._explicit_export_lock.locked())
+                app.copy_as_xml(None)
+
+            app._safe_alert.side_effect = on_alert
+            with self.subTest(outcome=outcome), (
+                patch("tablemark.app.clipboard_change_count", return_value=7)
+            ), patch("tablemark.app.AppHelper.callAfter") as schedule:
+                app._finish_explicit_export("table", outcome, code)
+                app._safe_alert.assert_called_once()
+                schedule.assert_called_once()
+                self.assertTrue(app._explicit_export_lock.locked())
+                self.assertIsNotNone(app._explicit_export_active)
+
+    def test_paused_watcher_sleeps_without_polling_and_quit_wakes_it(self):
+        app = self._app()
+        app._watch_condition = threading.Condition()
+        app._watch_epoch = 1
+        app.enabled = False
+        app.toggle_item = SimpleNamespace(state=0)
+        app._current_icon_path = Mock(return_value="icon.png")
+        entered = threading.Event()
+        timed = threading.Event()
+        original_wait = app._watch_condition.wait
+        waits = []
+
+        def observe(timeout=None):
+            waits.append(timeout)
+            (entered if timeout is None else timed).set()
+            return original_wait(timeout)
+
+        worker = threading.Thread(target=TabledownApp._watch_clipboard, args=(app,), daemon=True)
+        with (
+            patch.object(app._watch_condition, "wait", side_effect=observe),
+            patch("tablemark.app.clipboard_change_count", return_value=12) as count,
+            patch("tablemark.app.log"),
+            patch("tablemark.app.rumps.quit_application") as stop,
+        ):
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(waits, [None])
+                count.assert_not_called()
+                TabledownApp.toggle(app, None)
+                self.assertTrue(timed.wait(2))
+                self.assertEqual(waits[1], 0.1)
+                self.assertEqual(app._last_change_count, 12)
+                entered.clear()
+                TabledownApp.toggle(app, None)
+                self.assertTrue(entered.wait(2))
+                self.assertIsNone(waits[-1])
+            finally:
+                TabledownApp.quit_app(app, None)
+                worker.join(2)
+            self.assertFalse(worker.is_alive())
+            stop.assert_called_once()
+
+    def test_off_then_on_during_conversion_discards_stale_result(self):
+        app = self._app()
+        app._watch_epoch = 0
+        app._watch_condition = threading.Condition()
+        app.enabled = True
+        app.toggle_item = SimpleNamespace(state=1)
+        app._current_icon_path = Mock(return_value="icon.png")
+
+        def convert(_):
+            TabledownApp.toggle(app, None)
+            TabledownApp.toggle(app, None)
+            return {"text": "stale"}
+
+        app._converted_clipboard = convert
+        with (
+            patch("tablemark.app.clipboard_change_count", side_effect=[1, 2]),
+            patch("tablemark.app.read_clipboard", return_value={}),
+            patch("tablemark.app.log"),
+            patch("tablemark.app.write_clipboard") as write,
+        ):
+            self.assertFalse(app._augment_clipboard(0))
+            write.assert_not_called()
+            self.assertEqual(app._last_change_count, 2)
 
     def test_resume_skips_copies_made_while_paused(self):
         app = SimpleNamespace(
             enabled=False,
+            _watch_condition=threading.Condition(),
+            _watch_epoch=0,
             _last_change_count=10,
             toggle_item=SimpleNamespace(state=0),
             _current_icon_path=Mock(return_value="icon.png"),
@@ -463,6 +616,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
             drop_types=set(),
             mark_generated=True,
             expected_change_count=41,
+            is_cancelled=ANY,
         )
         call_after.assert_not_called()
         logger.assert_not_called()
@@ -477,7 +631,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
                 "tablemark.app.AppHelper.callAfter",
                 side_effect=lambda callback, *args: scheduled.append((callback, args)),
             ),
-            patch("tablemark.app.read_stable_selected_excel_table") as reader,
+            patch("tablemark.app.read_selected_excel_table") as reader,
         ):
             app.copy_as_xml(None)
 
@@ -488,7 +642,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         self.assertEqual(app.title, "…")
         self.assertEqual(app.copy_xml_item.title, t("menu.copy_xml_busy", "ko"))
         app.copy_xml_item._menuitem.setEnabled_.assert_called_with(False)
-        app.copy_excel_formulas_item._menuitem.setEnabled_.assert_called_with(False)
+        app.copy_excel_flow_item._menuitem.setEnabled_.assert_called_with(False)
 
     def test_main_thread_schedule_failure_restores_menu_and_releases_gate(self):
         app = self._app()
@@ -533,7 +687,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         app = self._app()
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=selection(),
             ),
             patch(
@@ -562,7 +716,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         with (
             patch("tablemark.app.clipboard_change_count", return_value=4),
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=selection(),
             ),
             patch(
@@ -609,7 +763,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         )
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=grouped,
             ),
             patch("tablemark.app.write_text_only_clipboard") as writer,
@@ -650,7 +804,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         )
         with (
             patch(
-                "tablemark.app.read_stable_selected_excel_table",
+                "tablemark.app.read_selected_excel_table",
                 return_value=blank_merge,
             ),
             patch("tablemark.app.write_text_only_clipboard") as writer,
@@ -666,7 +820,7 @@ class CopyAsXmlActionTests(unittest.TestCase):
         app = self._app()
         app._stop_watcher.set()
         with (
-            patch("tablemark.app.read_stable_selected_excel_table") as reader,
+            patch("tablemark.app.read_selected_excel_table") as reader,
             patch("tablemark.app.write_text_only_clipboard") as writer,
             patch("tablemark.app.log"),
         ):

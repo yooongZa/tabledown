@@ -13,16 +13,18 @@ from PIL import Image, ImageDraw
 import pystray
 
 from tablemark.converter.formula_export import (
-    FormulaXmlTooLargeError, formula_copy_notice_key, formula_selection_to_ai_xml, formula_selection_to_xml,
+    FormulaXmlTooLargeError, formula_copy_notice_key, formula_selection_to_ai_xml,
 )
 from tablemark.converter.table_xml import TableXmlTooLargeError
 from tablemark.excel_formula import ExcelFormulaError
 from tablemark.excel_table import excel_table_selection_to_markdown
 
 from . import diagnostics, single_instance, startup_task
+from .clipboard_listener import ClipboardListener
 from .conversion import converted_clipboard
+from .copy_feedback import CopyFeedback
 from .excel_formula import excel_window_is_foreground, read_stable_selected_excel_formulas
-from .excel_table import read_stable_selected_excel_table, selection_to_xml
+from .excel_table import read_selected_excel_table, selection_to_xml
 from .hotkey import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_E, VK_T, VK_X, GlobalHotkey
 from .i18n import SUPPORTED_LANGUAGES, resolve_language, save_preferred_language, t
 from .logger import log
@@ -35,6 +37,7 @@ from .win_clipboard import (
 WELCOME_SHOWN_KEY = "welcome_shown"
 FILL_BLANKS_KEY = "fill_blanks"
 _READ_RETRY_DELAYS = (0.1, 0.2, 0.4, 0.8)
+_COPY_PROGRESS_DELAY = 0.25
 
 
 def _start_worker(name, target, *, release=None):
@@ -48,12 +51,18 @@ def _start_worker(name, target, *, release=None):
 
 
 class TabledownWindowsApp:
+    _copy_notice_visible = False
+
     def __init__(self):
         log("windows app starting")
         self.enabled = True
         self.lang = resolve_language()
-        self.fill_blanks = bool(load_settings().get(FILL_BLANKS_KEY, False))
+        settings = load_settings()
+        self.fill_blanks = bool(settings.get(FILL_BLANKS_KEY, False))
         self._stop_watcher = threading.Event()
+        self._listener = ClipboardListener()
+        self._watch_lock = threading.Lock()
+        self._watch_epoch = 0
         self._last_change_count = clipboard_change_count()
         self._base_icon = None
         self._dialog_lock = threading.Lock()
@@ -63,6 +72,7 @@ class TabledownWindowsApp:
         self.login_supported = login_state is not None
         self.login_enabled = login_state in startup_task.ENABLED_STATES
         self.icon = pystray.Icon("Tabledown", icon=self._icon_image(), title="Tabledown", menu=self._build_menu())
+        self._feedback = CopyFeedback(self.icon)
         modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
         self._hotkey = GlobalHotkey(modifiers, VK_T, self._toggle_from_hotkey)
         self._formula_hotkey = GlobalHotkey(modifiers, VK_E, self._copy_selected_excel_formulas_from_hotkey)
@@ -78,7 +88,11 @@ class TabledownWindowsApp:
         self.icon.run(setup=self._on_ready)
 
     def quit_app(self, _icon, _item):
-        self._stop_watcher.set()
+        with self._watch_lock:
+            self._stop_watcher.set()
+            self._watch_epoch += 1
+        self._copy_notice()
+        self._listener.wake()
         for hotkey in (self._hotkey, self._formula_hotkey, self._xml_hotkey):
             hotkey.stop()
         self.icon.stop()
@@ -96,8 +110,7 @@ class TabledownWindowsApp:
             item("toggle", self.toggle, checked=lambda _: self.enabled),
             item("copy_markdown", self.copy_as_markdown),
             item("copy_xml", self.copy_as_xml),
-            item("copy_excel_formulas", self.copy_selected_excel_formulas),
-            item("copy_excel_formulas_ai", self.copy_selected_excel_formulas_for_ai),
+            item("copy_excel_flow", self.copy_selected_excel_flow),
             pystray.Menu.SEPARATOR,
             item("fill_blanks", self.toggle_fill_blanks, checked=lambda _: self.fill_blanks),
             item("language", pystray.Menu(*map(language, SUPPORTED_LANGUAGES))),
@@ -127,9 +140,13 @@ class TabledownWindowsApp:
         self._set_enabled(not self.enabled, refresh_menu=False)
 
     def _set_enabled(self, value, *, refresh_menu):
-        if value and not self.enabled:
-            self._last_change_count = clipboard_change_count()
-        self.enabled = value
+        with self._watch_lock:
+            if value != self.enabled:
+                if value:
+                    self._last_change_count = clipboard_change_count()
+                self._watch_epoch += 1
+                self.enabled = value
+                self._listener.wake()
         if refresh_menu:
             self._refresh_menu()
         try:
@@ -156,6 +173,23 @@ class TabledownWindowsApp:
     def _show(self, key):
         self._show_message_box_async(t(key, self.lang), t("help.title", self.lang))
 
+    def _copy_notice(self, key=None, *, generation=None):
+        """Serialize panel updates with shutdown. Never activate a window."""
+        with self._watch_lock:
+            try:
+                if key and generation is not None and not self._stop_watcher.is_set():
+                    pending = key == "copy.pending"
+                    title = "copy.pending_title" if pending else "copy.ready_title"
+                    self._feedback.notify(
+                        t(key, self.lang), t(title, self.lang), generation=generation, pending=pending,
+                    )
+                    self._copy_notice_visible = True
+                elif self._copy_notice_visible:
+                    self._feedback.remove_notification()
+                    self._copy_notice_visible = False
+            except Exception as exc:
+                log(f"copy notification unavailable: {type(exc).__name__}")
+
     def show_help(self, _icon, _item):
         self._show("help.message")
 
@@ -170,10 +204,15 @@ class TabledownWindowsApp:
             log(f"welcome failed: {exc}")
 
     def _show_message_box_async(self, message, title):
-        if not self._dialog_lock.acquire(blocking=False):
+        if self._stop_watcher.is_set() or not self._dialog_lock.acquire(blocking=False):
             return
+
+        def show_unless_stopping():
+            if not self._stop_watcher.is_set():
+                self._message_box(message, title)
+
         try:
-            _start_worker("Dialog", partial(self._message_box, message, title), release=self._dialog_lock.release)
+            _start_worker("Dialog", show_unless_stopping, release=self._dialog_lock.release)
         except RuntimeError as exc:
             self._dialog_lock.release()
             log(f"dialog thread failed to start: {exc}")
@@ -203,6 +242,7 @@ class TabledownWindowsApp:
         if excel_window_is_foreground() is not False:
             return True
         log("explicit export shortcut ignored: Excel is not in front")
+        self._copy_notice()
         self._show(f"{prefix}.error.excel_not_foreground")
         return False
 
@@ -212,7 +252,7 @@ class TabledownWindowsApp:
 
     def _copy_selected_excel_formulas_from_hotkey(self):
         if self._excel_in_front_for_hotkey("formula_export"):
-            self.copy_selected_excel_formulas(None, None)
+            self.copy_selected_excel_flow(None, None)
 
     def copy_as_markdown(self, _icon, _item):
         self._copy_excel_selection("markdown")
@@ -220,15 +260,11 @@ class TabledownWindowsApp:
     def copy_as_xml(self, _icon, _item):
         self._copy_excel_selection("table")
 
-    def copy_selected_excel_formulas(self, _icon, _item):
-        self._copy_excel_selection("formula")
-
-    def copy_selected_excel_formulas_for_ai(self, _icon, _item):
-        self._copy_excel_selection("ai")
+    def copy_selected_excel_flow(self, _icon, _item):
+        self._copy_excel_selection("flow")
 
     def _copy_excel_selection(self, kind):
         table = kind in ("markdown", "table")
-        compact_for_ai = kind == "ai"
         prefix = f"{kind}_export" if table else "formula_export"
         operation = f"excel {kind}" if table else "excel formula"
         fill_blanks = bool(getattr(self, "fill_blanks", False))
@@ -236,14 +272,23 @@ class TabledownWindowsApp:
             serialize = partial(excel_table_selection_to_markdown, fill_blanks=fill_blanks, html_fragment=True)
         elif table:
             serialize = partial(selection_to_xml, fill_blanks=fill_blanks)
+        elif kind == "flow":
+            serialize = formula_selection_to_ai_xml
         else:
-            serialize = formula_selection_to_ai_xml if compact_for_ai else formula_selection_to_xml
+            raise ValueError("Unknown Excel export")
         gate = self._formula_export_lock
         if not gate.acquire(blocking=False):
             self._show(f"{prefix}.error.in_progress")
             return
 
-        def failed(code, stage="export failed", reason=None, *, skip_on_quit=False):
+        def release():
+            gate.release()
+            # A clipboard notification may have been consumed while the gate was locked.
+            if self.enabled and not self._stop_watcher.is_set():
+                self._listener.wake()
+
+        def failed(code, stage="export failed", reason=None):
+            self._copy_notice()
             key = f"{prefix}.error.{code}"
             if kind == "markdown" and t(key, self.lang) == key:
                 # The two displayed-value exports use the same Excel reader.
@@ -251,7 +296,7 @@ class TabledownWindowsApp:
             if t(key, self.lang) == key:
                 key, reason = f"{prefix}.error.export_failed", "unknown"
             log(f"{operation} {stage}: {reason or code}")
-            if not skip_on_quit or not self._stop_watcher.is_set():
+            if not stopped():
                 self._show(key)
 
         stopped = self._stop_watcher.is_set
@@ -259,17 +304,32 @@ class TabledownWindowsApp:
         def worker():
             if stopped():
                 return
+
+            # Reuse Excel's periodic cancellation checks. No timer can fire
+            # after a fast write or publish a stale alert for the next copy.
+            pending_at = time.monotonic() + _COPY_PROGRESS_DELAY
+
+            def cancelled():
+                nonlocal pending_at
+                if stopped() or clipboard_change_count() != generation:
+                    return True
+                if pending_at is not None and time.monotonic() >= pending_at:
+                    pending_at = None
+                    self._copy_notice("copy.pending", generation=generation)
+                return False
+
             try:
                 if table:
-                    result = read_stable_selected_excel_table(
-                        is_cancelled=lambda: stopped() or clipboard_change_count() != generation)
+                    result = read_selected_excel_table(is_cancelled=cancelled)
                 else:
-                    result = read_stable_selected_excel_formulas()
+                    result = read_stable_selected_excel_formulas(include_flow=True, is_cancelled=cancelled)
+                if stopped() or clipboard_change_count() != generation:
+                    return failed("clipboard_changed", "export cancelled")
             except Exception as exc:
                 failed("export_failed", "read failed", type(exc).__name__)
                 return
             if not result.ok:
-                return failed(result.code, skip_on_quit=True)
+                return failed(result.code)
 
             try:
                 output = serialize(result.selection)
@@ -279,9 +339,13 @@ class TabledownWindowsApp:
                     if stopped():
                         return
                     if kind == "markdown":
-                        write_table_clipboard(*output, expected_change_count=generation)
+                        written = write_table_clipboard(
+                            *output, expected_change_count=generation, is_cancelled=stopped,
+                        )
                     else:
-                        write_text_only_clipboard(output, expected_change_count=generation)
+                        written = write_text_only_clipboard(
+                            output, expected_change_count=generation, is_cancelled=stopped,
+                        )
             except ClipboardChangedError:
                 return failed("clipboard_changed", "export cancelled")
             except (FormulaXmlTooLargeError, TableXmlTooLargeError):
@@ -295,71 +359,101 @@ class TabledownWindowsApp:
 
             if stopped():
                 return
+            self._copy_notice()
             log("excel table export succeeded" if table else "excel table-with-formulas export succeeded")
             notice = None if table else formula_copy_notice_key(result.selection)
-            if notice is None and compact_for_ai and not table:
-                notice = "ai"
-            if not stopped():
-                self._show(f"{prefix}.success" + (f".{notice}" if notice is not None else ""))
+            if stopped():
+                return
+            if notice is not None:
+                self._show(f"{prefix}.success.{notice}")
+                return
+            # A foreground MessageBox steals Ctrl+V from the destination.
+            # Only an ordinary, verified copy uses the nonactivating confirmation.
+            self._copy_notice(f"{prefix}.success", generation=written)
 
         try:
             # Capture the generation after any in-flight watcher transaction completes.
             stage = "export start failed"
             with self._clipboard_operation_lock:
                 generation = clipboard_change_count()
+            self._copy_notice()  # An earlier successful copy is no longer the pending result.
             stage = "worker failed to start"
-            _start_worker("ExcelFormulaExport", worker, release=gate.release)
+            _start_worker("ExcelFormulaExport", worker, release=release)
         except Exception as exc:
-            gate.release()
-            failed("export_failed", stage, type(exc).__name__)
+            try:
+                failed("export_failed", stage, type(exc).__name__)
+            finally:
+                release()
+
+    def _wait_for_change(self, timeout):
+        self._listener.wait(self.enabled, timeout)
+        return self._stop_watcher.is_set()
 
     def _watch_clipboard(self):
+        try:
+            self._process_clipboard_changes()
+        finally:
+            self._listener.close()
+
+    def _process_clipboard_changes(self):
         pending = None
         retry_at = 0.0
-        while not self._stop_watcher.wait(0.1):
-            if not self.enabled or self._formula_export_lock.locked():
-                continue
-            current = clipboard_change_count()
-            if current == self._last_change_count:
-                continue
-            if current != pending:
-                pending = current
-                retry_at = 0.0
+        timeout = None
+        while not self._stop_watcher.is_set() and not self._wait_for_change(timeout):
+            timeout = None
+            with self._watch_lock:
+                if not self.enabled or self._formula_export_lock.locked():
+                    continue
+                epoch = self._watch_epoch
+                current = clipboard_change_count()
+                if current == self._last_change_count:
+                    continue
+            if (epoch, current) != pending:
+                pending = (epoch, current)
                 delays = iter(_READ_RETRY_DELAYS)
-            elif time.monotonic() < retry_at:
-                continue
+                retry_at = 0.0
+            else:
+                remaining = retry_at - time.monotonic()
+                if remaining > 0:
+                    timeout = remaining
+                    continue
             try:
-                if not self._augment_clipboard(current):
+                if not self._augment_clipboard(current, epoch):
                     continue
             except ClipboardReadError as exc:
-                delay = next(delays, None)
-                if delay is not None:
-                    retry_at = time.monotonic() + delay
+                timeout = next(delays, None)
+                if timeout is not None:
+                    retry_at = time.monotonic() + timeout
                     continue
                 log(f"clipboard read retries exhausted: {exc}")
-            self._last_change_count = current
+            with self._watch_lock:
+                if epoch == self._watch_epoch:
+                    self._last_change_count = current
 
-    def _augment_clipboard(self, expected_generation=None):
+    def _augment_clipboard(self, expected_generation=None, epoch=None):
         if self._formula_export_lock.locked():
             return False
         try:
             with self._clipboard_operation_lock:
-                if self._formula_export_lock.locked():
+                if self._formula_export_lock.locked() or (epoch is not None and epoch != self._watch_epoch):
                     return False
                 generation = clipboard_change_count()
                 if expected_generation is not None and generation != expected_generation:
                     return False
                 updated = converted_clipboard(read_clipboard(), self.fill_blanks)
+                if epoch is not None and epoch != self._watch_epoch:
+                    return False
                 if updated is None:
                     return True
                 write_clipboard(text=updated.get("text"), html=updated.get("html"), markdown=updated.get("markdown"),
                                 drop_formats=updated.get("drop_formats"), mark_generated=True,
-                                expected_change_count=generation)
+                                expected_change_count=generation,
+                                is_cancelled=lambda: epoch is not None and epoch != self._watch_epoch)
             log("clipboard formats updated")
         except ClipboardReadError:
             raise
         except ClipboardChangedError:
-            return False  # Leave this generation pending for the next watcher tick.
+            return False  # Leave this generation pending for the next notification.
         except Exception as exc:
             log(f"clipboard update failed: {type(exc).__name__}")
         return True
