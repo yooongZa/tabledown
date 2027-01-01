@@ -9,6 +9,13 @@
 
 ## [0.6.8] (macOS) · [0.3.9] (Windows) - 2027-01-01
 
+### GitHub와 홈페이지 안내
+
+- [GitHub 소개와 두 언어 README](https://github.com/yooongZa/tabledown/commit/20f3eba7220072ba40cc148855ab46ed3fc63b2a)에서 [제품 홈페이지](https://tabledown.lazinessisthemotherof.dev/)와 [Excel 사용 가이드](https://tabledown.lazinessisthemotherof.dev/guides/excel-table-to-markdown/)를 연결했다. Windows ZIP 링크는 휴대용 파일을 직접 내려받는다.
+- [LIMOD 제품 목록](https://lazinessisthemotherof.dev/ko/)과 [Tabledown 다운로드](https://tabledown.lazinessisthemotherof.dev/#direct-downloads)에서 스토어 공개판과 GitHub 배포판을 구분했다. Mac 0.6.8, macOS 12~14용 0.6.7과 Windows 0.3.9 ZIP의 다운로드 크기와 SHA-256을 GitHub에 등록된 값과 대조했다.
+- 한국어·영어 가이드에서 이전 Mac과 Windows의 수식 복사 메뉴를 구분하고 새 버전의 계산 근거 추적, 숨긴 시트 확인, 복사 완료 후 붙여넣기와 Mac Excel 연결 방법을 안내했다.
+- 앱 검사 621건과 홈페이지 검사 78건을 통과했다. Chromium과 WebKit으로 로컬 16개 조합(2개 언어 × 4개 화면 너비 × 2개 브라우저), 운영 사이트 8개 조합(각 언어 375·1440px)을 확인했다. 브라우저에서 다운로드 요청 주소를 검사하고 실제 파일은 별도로 받았다. 제품·가이드의 기존 주소 4개가 새 주소로 이동하고 운영 본문이 빌드 결과와 일치했다.
+
 ### 공개와 심사 접수
 
 - [Mac 0.6.8](https://github.com/yooongZa/tabledown/releases/tag/v0.6.8)과 [Windows 0.3.9](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9)를 1월 1일 오전 10시 56분(한국 시각)에 GitHub에 공개했다. 두 태그는 제품 명세와 구현을 포함한 커밋 [0679eee](https://github.com/yooongZa/tabledown/commit/0679eee5d773a38898af59892bcdd5bf2a1c8050)를 가리킨다. GitHub Latest는 Mac이다. 설치 안내와 스토어 문구 등 문서 8개는 `e9526b6`으로 갱신하고 공개본과 대조했다.
