@@ -7,6 +7,36 @@
 
 ## [Unreleased]
 
+## [0.6.8] (macOS) · [0.3.9] (Windows) - 2027-01-01
+
+### 공개와 심사 접수
+
+- [Mac 0.6.8](https://github.com/yooongZa/tabledown/releases/tag/v0.6.8)과 [Windows 0.3.9](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9)를 1월 1일 오전 10시 56분(한국 시각)에 GitHub에 공개했다. 두 태그는 제품 명세와 구현을 포함한 커밋 [0679eee](https://github.com/yooongZa/tabledown/commit/0679eee5d773a38898af59892bcdd5bf2a1c8050)를 가리킨다. GitHub Latest는 Mac이다. 설치 안내와 스토어 문구 등 문서 8개는 `e9526b6`으로 갱신하고 공개본과 대조했다.
+- Mac은 Apple Silicon과 macOS 15 이상이 필요하다. Mac과 Windows에서 Excel 수식을 복사하면 같은 통합문서의 계산 근거를 최대 5단계까지 추적한다. 선택 범위 밖이나 숨긴 시트의 값·수식·제목도 포함될 수 있다. 큰 표를 더 빠르게 읽고 입력을 방해하지 않는 진행·완료 안내를 표시한다. **복사 완료 전에 붙여넣으면 이전 내용이 들어갈 수 있다.**
+- **Mac App Store**에 오전 10시 38분 50초에 0.6.8(빌드 0.6.51)을 제출했다. Apple의 빌드 검증 결과는 `VALID`이며 내부 TestFlight 그룹에서 `IN_BETA_TESTING`을 확인했다. 한국어·영어 설명과 심사 안내를 대조했다. 오전 11시 9분에는 `WAITING_FOR_REVIEW`였고 승인 후 자동 공개로 설정했다.
+- **Microsoft Store**에는 `LIMOD.Tabledown` 0.3.9.0을 제출했다. 오전 11시 2분에 제출 12의 인증 접수(`In certification`)와 전처리 진행을 확인했다. 기존 가격과 제공 지역을 유지했으며 인증을 통과하면 자동 공개된다. 한국어·영어 상품 설명과 변경 내용, 제목과 데이터 행을 함께 선택하는 심사 예시를 저장하고 다시 확인했다.
+- 오전 11시 9분 한국과 미국에서 확인한 스토어 공개본은 Mac 0.6.7과 Windows 0.3.7.0이었다. 아래 출시 후보 기록의 보류·미검증 표시는 각 시험 시점의 판정이다.
+
+### 배포 파일 검증
+
+| 파일 | SHA-256 |
+| --- | --- |
+| GitHub Mac DMG | `73cc203b858bfd626729581612b2bf0c98ca067e9b5a59b41b4baff051af893e` |
+| GitHub Mac 공증 ZIP | `522009e38a0301a98df4a890d990bf0437353bd9edc017496ead15a37798146c` |
+| Mac App Store 제출 PKG | `4af664825d5f54afe846539e58edce13416f242a004ed06a0da3bedd58895315` |
+| GitHub Windows 휴대용 ZIP | `d57d4acde4db14a0eeb7496c1db6ae52a3f9c41cdf00960ebaf8b6f6f0a56434` |
+| GitHub Windows 시험용 MSIX | `72b767c343badfbad04a8c51a3faecb098ed7c78d8118cc2fd7433c8d5abea3f` |
+| Microsoft Store 제출 MSIX | `8a3a5fc032981d15975d62f35c944eef956cd6b060b20df660e23d9cc660fd45` |
+
+- GitHub 공개 파일 8개를 인증 없이 다시 내려받았다. 모든 파일이 업로드 전과 바이트 단위로 같았다. [최신 Mac DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg)도 같은 파일이다. Mac에서 DMG와 내부 앱, 복사본, ZIP 재추출 앱의 공증 티켓 및 Gatekeeper 검사를 통과했다. 앱 두 벌에서 각각 바이너리 64개의 서명을 검증했다. iMac에서도 공개 DMG와 ZIP을 다시 받아 확인했다. 실행 중인 앱은 교체하지 않았다.
+- Mac에서 공개 링크 검사를 처음 켰을 때 Python의 인증서 확인이 실패했다. 시스템 인증서 묶음으로 재검사했다. 공개 후 깨끗한 소스에서 선택형 XLSB 검사 1개가 빠져 검증된 시험용 의존성을 넣고 다시 실행했다. 최종적으로 공개 전과 후에 각각 621개 검사를 모두 통과했다.
+- GitHub Actions [Windows 공개용](https://github.com/yooongZa/tabledown/actions/runs/53070186302)과 [스토어용](https://github.com/yooongZa/tabledown/actions/runs/53070196894)은 각각 415건이 통과하고 24건은 건너뛰었다. Windows 전용 203건과 복사 성능 회귀 8건이 포함된다. 공식 두 빌드의 실행 파일에서 추출한 프로젝트 모듈 39개씩을 태그 소스 및 실기기 검증본 소스와 대조했다. 컴파일 결과는 일치했다. 실행 파일과 일부 라이브러리의 해시는 앞서 검증한 로컬 빌드와 다르다.
+- Windows PC에서 공개 파일 5개를 직접 받았다. 휴대용 ZIP과 시험용 MSIX의 앱 파일 716개가 일치했다. `Tabledown.Dev`의 서명 인증서가 동봉된 공개 인증서와 같았고, 인증서를 등록하지 않아 Windows에서 신뢰되지 않는 루트로 표시됐다. 공개 시험용 MSIX 설치와 인증서 등록은 하지 않았다.
+- 비대화형 Windows 시험 세션에서 공개 ZIP의 `Tabledown-Windows\Tabledown-Windows.exe`를 실행했다. 자동 변환 양방향, 원래 HTML 보존, 일반 텍스트와 XML 유지, 중복 실행 방지와 재실행이 통과했다. Excel에서 일반 복사·잘라내기·다른 시트·다른 통합문서에 붙여넣기를 각각 대기 없이 한 번, 600ms와 2,100ms 대기 후 한 번씩 확인했다. 12개 모두 수량을 2에서 5로 바꾸자 합계가 7에서 16으로 바뀌었다. 새 Excel에서 저장본 12개를 열어 대상 수식 24개와 코드의 앞자리 0, 잘라낸 원본 3개의 빈칸을 확인했다.
+- 초기 시험에서 검사기가 마크다운의 밑줄 이스케이프를 처리하지 못했다. .NET 클립보드 정리·입력 오류와 PowerShell의 복사 상태 설정·셀 주소 변수 오류가 있어 자동 변환과 Excel 시험을 나눠 재검사했다. 마지막 두 시험은 클립보드가 비었고 임시 폴더가 없으며 로그인한 사용자의 기존 앱이 그대로 실행 중임을 확인했다.
+- 위 Windows 시험에서는 단축키가 등록되지 않았다. 공개 ZIP으로 트레이 메뉴의 마크다운·일반 XML·수식 XML 복사를 직접 실행하지 않았다. 로그인 화면에서의 트레이 메뉴·단축키와 설치·업데이트 시험은 아래 기록의 별도 로컬 빌드에서 진행했다. Windows에서 일반 XML에 제목 한 행만 선택하면 변환을 거부하며, 전용 안내 대신 일반 실패 코드가 반환됨을 모듈 검사에서 확인했다. macOS 15 실기기와 스토어가 다시 서명한 두 앱의 실행은 확인하지 않았다.
+- 제출 자료와 공개본 검증 결과는 `outputs/releases/20270101-mac068-win039/`에 보관한다. 이전 실기기 기록은 `outputs/releases/20270101-mac068-051-win039-rc/`에 유지한다.
+
 ### Mac 0.6.8·Windows 0.3.9 배포 준비 (2027-01-01)
 
 - Mac 빌드 0.6.51의 App Store 제출용 PKG가 Apple의 사전 검증을 통과했다. 두 Windows 공식 빌드에 기존 복사 성능 회귀 검사 8건을 포함했다. GitHub 공개와 스토어 심사 결과는 별도로 기록한다.
