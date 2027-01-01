@@ -2,27 +2,28 @@
 
 <img src="assets/generated/tablemark_app_1024.png" width="80" alt="Tabledown 아이콘">
 
-**Excel에서 범위를 선택하고 Tabledown의 ‘마크다운 복사’를 누르세요.** AI 대화창이나 노트에 행과 열을 유지한 표를 붙여넣을 수 있습니다. Google Sheets와 웹 표는 평소처럼 복사하면 자동으로 변환됩니다.
+**Excel에서 범위를 선택하고 Tabledown의 ‘마크다운 복사’를 누르세요.** AI 대화창이나 노트에 행과 열을 유지한 표를 붙여넣을 수 있습니다. Google Sheets와 웹에서는 자동 변환을 켜고 평소처럼 표를 복사하세요.
 
-데스크톱 Excel에서는 수식과 계산 결과, 같은 파일의 다른 시트에서 직접 참조한 셀 값까지 XML로 한 번에 복사할 수 있습니다. Tabledown은 macOS 메뉴바와 Windows 트레이에서 실행됩니다.
+**합계가 어떻게 나왔는지 궁금할 때** 데스크톱 Excel에서 합계 셀을 선택하고 **수식과 계산 근거를 XML로 복사**를 누르세요. 같은 통합문서의 다른 시트까지 최대 5단계를 따라가며 수식과 참조값을 담습니다. 선택 범위 밖이나 숨긴 시트의 내용도 포함될 수 있으니 공유 전에 확인하세요.
 
-한국어 · [English](README.en.md)
-
-[Codex용 Excel 분석 스킬 설치](#codex-excel)
+한국어 · [English](README.en.md) · [홈페이지](https://tabledown.lazinessisthemotherof.dev/) · [Excel 사용 가이드](https://tabledown.lazinessisthemotherof.dev/guides/excel-table-to-markdown/) · [Codex용 Excel 분석 스킬 설치](#codex-excel)
 
 [제품 명세](docs/APP_SPEC.md)에서 제품 컨셉, 사용자 흐름과 구현 조건을 확인할 수 있습니다. 8월과 9월의 Word 사양서는 당시 버전의 검토 기록입니다.
 
 ## 다운로드
 
+[Mac 0.6.8](https://github.com/yooongZa/tabledown/releases/tag/v0.6.8)과 [Windows 0.3.9](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9)에서는 큰 표를 더 빠르게 복사할 수 있습니다. 다른 앱에서 작업하는 동안에도 복사 진행 상황과 완료 여부를 확인할 수 있습니다.
+
 | 플랫폼 | 스토어 | 직접 다운로드 |
 | --- | --- | --- |
 | macOS 15 이상 · Apple Silicon | [Mac App Store](https://apps.apple.com/app/id6768205551) | [DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg) |
-| Windows 10/11 · x64 | [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L) | [Windows ZIP](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9) |
+| Windows 10/11 · x64 | [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L) | [Windows ZIP](https://github.com/yooongZa/tabledown/releases/download/windows-v0.3.9/Tabledown-Windows-portable-0.3.9.zip) |
 
-이 안내는 Mac 0.6.8과 Windows 0.3.9 기준입니다. 스토어의 업데이트 시점은 다를 수 있습니다. macOS 12~14에서는 [Mac 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7)을 받으세요.
+스토어에 새 버전이 표시되기까지 시간이 걸릴 수 있습니다. macOS 12~14에서는 [Mac 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7)을 받으세요.
 
 Mac은 DMG를 열고 앱을 Applications(응용 프로그램)에 옮기세요. 배포 파일은 Developer ID 서명과 Apple 공증을 통과했습니다.
-Windows는 ZIP을 풀고 `Tabledown-Windows.exe`를 실행하세요. 별도의 Python 설치가 필요 없습니다. 자체 서명 MSIX 설치는 [Windows 안내](windows/README.md)를 참고하세요.
+
+Windows는 실행 중인 Tabledown을 종료한 뒤 ZIP을 풀고 `Tabledown-Windows.exe`를 실행하세요. Python이나 인증서를 따로 설치할 필요는 없습니다. 실행 파일에 상용 코드 서명이 없어 Windows에서 게시자 확인 안내가 뜰 수 있습니다. 자체 서명 MSIX 설치는 [Windows 안내](windows/README.md)를 참고하세요.
 
 ## 표를 복사하는 방법
 

@@ -2,25 +2,26 @@
 
 <img src="assets/generated/tablemark_app_1024.png" width="80" alt="Tabledown icon">
 
-**Select a range in Excel and choose Copy Markdown in Tabledown.** Paste it into a chat or note with rows and columns intact. Tables copied from Google Sheets or the web convert automatically.
+**Select a range in Excel and choose Copy Markdown in Tabledown.** Paste it into a chat or note with rows and columns intact. For Google Sheets and web tables, turn on automatic conversion and copy as usual.
 
-In desktop Excel, copy formulas, results and directly referenced cell values from other sheets in the same workbook together as XML. Tabledown runs in the macOS menu bar or Windows system tray.
+**To check a total**, select its cell in desktop Excel and choose **Copy formulas and inputs as XML**. Tabledown follows formulas up to five levels across sheets in the same workbook. Review the result before sharing it. It can include data from hidden sheets and cells outside your selection.
 
-[한국어](README.md) · English
-
-[Install the Excel analysis skill for Codex](#codex-excel)
+[한국어](README.md) · English · [Website](https://tabledown.lazinessisthemotherof.dev/en/) · [Excel guide](https://tabledown.lazinessisthemotherof.dev/en/guides/excel-table-to-markdown/) · [Install the Excel analysis skill for Codex](#codex-excel)
 
 ## Download
+
+[Mac 0.6.8](https://github.com/yooongZa/tabledown/releases/tag/v0.6.8) and [Windows 0.3.9](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9) copy large tables faster and show progress and completion while you work in another app.
 
 | Platform | Store | Direct download |
 | --- | --- | --- |
 | macOS 15 or later · Apple Silicon | [Mac App Store](https://apps.apple.com/app/id6768205551) | [DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg) |
-| Windows 10/11 · x64 | [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L) | [Windows ZIP](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9) |
+| Windows 10/11 · x64 | [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L) | [Windows ZIP](https://github.com/yooongZa/tabledown/releases/download/windows-v0.3.9/Tabledown-Windows-portable-0.3.9.zip) |
 
-This guide covers Mac 0.6.8 and Windows 0.3.9. Store updates may arrive at different times. For macOS 12–14, download [Mac 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7).
+Store updates may take time to appear. For macOS 12–14, download [Mac 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7).
 
 On Mac, open the DMG and drag the app into Applications. The download is signed with Developer ID and notarized by Apple.
-On Windows, extract the ZIP and run `Tabledown-Windows.exe`. No Python installation is needed. For the optional self-signed MSIX, see the [Windows guide](windows/README.md).
+
+On Windows, quit any running copy of Tabledown, extract the ZIP and run `Tabledown-Windows.exe`. The portable ZIP requires no Python installation or certificate. Windows may show an unknown publisher warning because the executable has no commercial code signature. For the optional self-signed MSIX, see the [Windows guide](windows/README.md).
 
 ## Copying tables
 
