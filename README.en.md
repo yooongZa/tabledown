@@ -14,17 +14,17 @@ In desktop Excel, copy formulas, results and directly referenced cell values fro
 
 | Platform | Store | Direct download |
 | --- | --- | --- |
-| macOS 12 or later · Apple Silicon | [Mac App Store](https://apps.apple.com/app/id6768205551) | [DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg) |
-| Windows 10/11 · x64 | [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L) | [Windows ZIP](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.7) |
+| macOS 15 or later · Apple Silicon | [Mac App Store](https://apps.apple.com/app/id6768205551) | [DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg) |
+| Windows 10/11 · x64 | [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L) | [Windows ZIP](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9) |
 
-Development builds starting with 0.6.8 (build 0.6.42) require Apple Silicon and macOS 15 or later. The table shows the requirements listed for the public release.
+This guide covers Mac 0.6.8 and Windows 0.3.9. Store updates may arrive at different times. For macOS 12–14, download [Mac 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7).
 
 On Mac, open the DMG and drag the app into Applications. The download is signed with Developer ID and notarized by Apple.
 On Windows, extract the ZIP and run `Tabledown-Windows.exe`. No Python installation is needed. For the optional self-signed MSIX, see the [Windows guide](windows/README.md).
 
 ## Copying tables
 
-Starting with macOS 0.6.7 and Windows 0.3.7, use the command that fits your destination.
+When copying Markdown or XML from Excel, wait for **Copied** before pasting. Pasting earlier may insert the previous clipboard contents.
 
 | Task | How to copy |
 | --- | --- |
@@ -46,9 +46,9 @@ For example, if a formula on the Summary sheet directly references `Sales!B2`, t
 | Export | Included information | Mac | Windows |
 | --- | --- | --- | --- |
 | General XML | Displayed values, blanks, merge structure, and source | `⌘⌃X` | `Ctrl+Alt+X` |
-| Formula XML | Current values, formulas, direct reference values, and calculation state | `⌃,` (Control + comma) | `Ctrl+Alt+E` |
+| Formula XML | Current values, formulas, references, calculation state and inputs | `⌃,` (Control + comma) | `Ctrl+Alt+E` |
 
-In the public releases, Copy as XML with Formulas on Mac puts repeated references in a shared list. Windows offers separate Copy cell values, formulas, and references as XML and Copy compact XML for AI commands. In the development builds, both platforms include calculation inputs with every formula export.
+On both platforms, **Copy formulas and inputs as XML** traces up to five levels in the same workbook. Review the XML before sharing. It can include values, formulas and headings outside the selection, even on hidden sheets.
 
 XML exports support up to **10,000 selected cells**, **5,000,000 cell-value characters**, and **10 MB of output**. Formula XML reads Excel’s current values without recalculating. Use general XML for displayed formatting and merge structure. Unsupported or unreadable references are marked as partial.
 
@@ -95,7 +95,7 @@ You can supply formula XML from the same workbook. If a path stops at a value, e
 
 ### Copying a calculation as XML
 
-Mac 0.6.8 build 0.6.51 and Windows 0.3.9 development builds have three copy commands. Choose Copy Markdown, Copy as XML, or Copy formulas and inputs as XML. The last command includes direct references and the formulas behind them.
+Mac 0.6.8 and Windows 0.3.9 have three copy commands. Choose Copy Markdown, Copy as XML, or Copy formulas and inputs as XML. The last command includes direct references and the formulas behind them.
 
 1. Once Excel finishes calculating, select the cell or range containing the result formula. Tabledown traces the inputs once, so wait until the copy finishes before editing the workbook.
 2. Choose Copy formulas and inputs as XML in the Mac menu bar or Windows system tray. With Excel in front, press `⌃,` on Mac or `Ctrl+Alt+E` on Windows for the same result.
@@ -104,7 +104,7 @@ Mac 0.6.8 build 0.6.51 and Windows 0.3.9 development builds have three copy comm
 
 Tabledown follows up to five levels and 200 cells including your starting formulas. It records the source addresses of inferred periods, categories and units. If months differ, it flags both cells for review.
 
-The Windows development build now exports compact XML with a shared reference list and a `계산흐름` section when you press `Ctrl+Alt+E`. Check compatibility if your software expects the per-cell XML format.
+Windows 0.3.9 exports compact XML with a shared reference list and a `계산흐름` section when you press `Ctrl+Alt+E`. Check compatibility if your software expects the per-cell XML format.
 
 When amounts and percentages appear together, the XML records the percentage format alongside the original number. A cell showing 25% is exported as `값="0.25" 표시단위="%"`.
 
@@ -135,9 +135,9 @@ Markdown cannot represent colors, fonts, or merged-cell shapes. XML copying requ
 
 ### Connecting to an open Excel workbook on Mac
 
-The Mac 0.6.8 test build lets you approve an Excel reader once. There is no separate download or manual file placement. The public 0.6.7 app does not have this option. Skip setup if direct access works.
+Mac 0.6.8 lets you approve an Excel reader once. There is no separate download or manual file placement. Version 0.6.7 does not have this option. Skip setup if direct access works.
 
-1. If Excel is open and Tabledown can’t connect directly, click **Set Up Excel Connection…** in the alert (build 0.6.43 or later). You can also open the same window from **Tabledown → Settings → Excel Connection…** in the menu bar.
+1. If Excel is open and Tabledown can’t connect directly, click **Set Up Excel Connection…** in the alert. You can also open the same window from **Tabledown → Settings → Excel Connection…** in the menu bar.
 2. Keep the suggested name and location and click **Approve and Save**. This saves one Excel reader AppleScript on your Mac. Use **View Script** to inspect the source first. If macOS requests access to Excel, review and allow it.
 3. When **Excel connected** appears in the menu bar, select cells in Excel and copy with the usual commands or shortcuts.
 
@@ -149,9 +149,9 @@ Use **Open logs for bug report** in the menu to inspect diagnostics. [Report an 
 
 All conversion happens on your device. Tabledown does not collect, sell, or share personal data. It has no account, ads, usage tracking, or external-server transmission.
 
-The optional script in the Mac test build runs with your privileges outside the app sandbox only when checking the connection or copying via a Tabledown menu or shortcut. The reader you save from Tabledown contains no workbook data. It can read values on other sheets but does not edit workbooks or transmit data. Tabledown stores the approved filename and SHA-256 digest locally. Review any custom script before using it.
+The optional Excel reader on Mac runs with your privileges outside the app sandbox only when checking the connection or copying via a Tabledown menu or shortcut. The reader you save from Tabledown contains no workbook data. It can read values on other sheets but does not edit workbooks or transmit data. Tabledown stores the approved filename and SHA-256 digest locally. Review any custom script before using it.
 
-Automatic conversion reads the current clipboard and writes results to the same clipboard. XML commands and Copy Markdown read the selected Excel cells. Formula XML also includes direct A1 reference values outside the selection or on other sheets. In development builds, both the formula menu command and its shortcut can include intermediate formulas, values and headings outside the selection, including hidden sheets. Review before sharing. Tabledown does not open external workbooks.
+Automatic conversion reads the current clipboard and writes results to the same clipboard. XML commands and Copy Markdown read the selected Excel cells. Formula XML also includes direct A1 reference values outside the selection or on other sheets. Both the formula menu command and its shortcut can include intermediate formulas, values and headings outside the selection, including hidden sheets. Review before sharing. Tabledown does not open external workbooks.
 
 The separate skill's local tool reads the files you specify. Reports can contain cell values and formulas. Check what you share with an AI assistant.
 
