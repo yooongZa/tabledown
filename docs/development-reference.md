@@ -2,9 +2,10 @@
 
 현재 세션의 공통 작업 규칙과 작업별 읽기 순서는 [AGENTS.md](../AGENTS.md)를 따른다. 아래에는 기존 상세 절차, 회귀 사례와 결정 근거를 보존한다.
 
-Tabledown 은 macOS 메뉴바 앱으로, 클립보드를 감시하며 **Excel/Sheets ↔ Markdown 표**를
-양방향 변환한다. 핵심 로직은 `tablemark/app.py` 의 `TabledownApp._converted_clipboard` 와
-`tablemark/converter/` 에 있다.
+Tabledown은 Mac 메뉴바와 Windows 트레이에서 클립보드의 표와 Markdown을 양방향으로 변환한다.
+**Mac 0.6.9(빌드 0.6.53)**에서는 데스크톱 Excel의 기본 복사본을 Markdown으로 자동 변환하는 기능을 복구했다.
+Mac 0.6.7(빌드 0.6.13)·0.6.8(빌드 0.6.51)과 Windows 0.3.9는 Excel의 복사·잘라내기 상태를 보호한다.
+Mac의 핵심 로직은 `tablemark/app.py`의 `TabledownApp._converted_clipboard`와 `tablemark/converter/`에 있다.
 
 개인프로젝트로 브런치를 새로 만들 필요는 없다. 다만 작업사항 및 히스토리를 커밋단위로 잘 정리하도록 한다.
 
@@ -105,11 +106,14 @@ Tabledown 은 macOS 메뉴바 앱으로, 클립보드를 감시하며 **Excel/Sh
 반드시 지키고, 끝에 적힌 회귀 방지 테스트를 통과시킬 것. "코드가 더 깔끔해 보여서"
 이 규칙을 건드리면 과거 회귀가 그대로 재발한다.
 
-### Excel 기본 복사와 잘라내기 보호
+### 버전별 Excel 기본 복사와 잘라내기 처리
 
-2026-12-20 개발판에서는 Excel이 만든 복사본을 식별하면 워처가 쓰기 전에 중단한다. iMac에서 Excel의 원래 HTML과 모든 형식을 보존해 다시 써도 수식과 잘라내기 상태가 사라졌다. 앱을 바꾼 뒤에도 복사본 자체를 판별해야 한다. Mac에서는 `com.microsoft.appbundleid`와 Excel BIFF 형식을, Windows에서는 BIFF 형식을 먼저 확인한다. HTML 머리말의 `Excel.Sheet`와 `Microsoft Excel`도 확인한다. Word도 Excel 네임스페이스를 선언하므로 네임스페이스만으로 차단하지 않는다.
+2026-12-20 개발판에서는 워처가 Excel 복사본을 식별하면 클립보드를 다시 쓰지 않도록 바꿨다. 당시 iMac에서 Excel이 제공한 HTML과 모든 형식을 그대로 다시 써도 수식과 잘라내기 상태가 사라졌다. 앱을 전환한 뒤에도 Excel 복사본을 알아볼 수 있도록 복사 시점의 형식을 확인했다. 과거 Excel 클립보드 사례는 당시 동작과 HTML 파서의 회귀 검사에 사용한다.
 
-아래 자동 변환 규칙은 이 검사를 통과한 입력에 적용한다. 과거 Excel 클립보드 사례는 당시 동작과 HTML 파서의 회귀 검사로 보존한다. 현재 Excel에서 Obsidian으로 전달하는 경로는 4-M의 명시적 복사다.
+- **Mac 0.6.9**는 Excel의 HTML 표에 다른 HTML 표와 같은 자동 변환 규칙을 적용한다. `tablemark/clipboard.py`의 `read_clipboard`는 Excel 앱 식별자나 BIFF 형식이 있어도 HTML과 일반 텍스트를 읽는다. `TabledownApp._converted_clipboard`만 `protect_excel=False`를 넘겨 Excel HTML도 아래 규칙에 따라 처리한다. 기존 생성 표식이 있거나 Markdown 표 원문과 HTML 표가 함께 있으면 다시 쓰지 않는다.
+- **Mac 0.6.7(빌드 0.6.13)·0.6.8(빌드 0.6.51)과 Windows 0.3.9**는 Excel 보호 동작을 유지한다. 이전 Mac 두 버전에서는 `com.microsoft.appbundleid`와 Excel BIFF 형식을 확인한다. Windows의 `win_clipboard.py`는 BIFF 형식과 CF_HTML 머리말을 검사한다. 두 플랫폼의 HTML 식별 기준은 `Excel.Sheet`와 `Microsoft Excel`이다. Word도 Excel 네임스페이스를 선언하므로 네임스페이스만으로 차단하지 않는다. 이번 변경 후에도 Windows의 `conversion.py`는 공유 변환기의 기본값 `protect_excel=True`를 사용한다.
+
+Mac 0.6.9는 붙여넣을 앱과 관계없이 클립보드를 다시 쓸 수 있다. Excel에 수식 대신 값만 붙거나 코드의 앞자리 0이 사라질 수 있고, 잘라내기가 취소될 수 있다. **Excel 안에서 편집할 때는 먼저 ‘Tabledown 사용’(⌘⌃T)을 끄고 원본에서 복사하거나 잘라낸다.** 이미 변환된 복사본은 일시 정지해도 복구되지 않는다. 두 플랫폼 모두 4-M의 ‘마크다운 복사’와 일반·수식 XML 복사는 자동 변환과 별개로 유지한다.
 
 ### 0. 멀티포맷 클립보드 — 도착지가 슬롯을 고른다
 macOS·Windows 클립보드는 **text(일반 텍스트)·HTML·앱별 사용자 정의 형식을 함께** 담는다.
@@ -227,6 +231,8 @@ Markdown 에디터도 HTML을 우선할 수 있다. Obsidian 1.13.7에서는 `te
   macOS에서 실행: `.venv/bin/python -m unittest tests.test_markdown_roundtrip tests.test_markdown_html_encoding_macos -v`.
   Windows는 기존 두 빌드 CI의 `windows/tools/verify_release.py`에서 패키징한 EXE의
   `native_browser_markdown_format` 검사와 HTML·값·줄바꿈 보존 검사를 함께 통과해야 한다.
+- **Mac 0.6.9의 Excel 기본 복사**는 Obsidian에서 표 변환 플러그인을 끈 상태로 확인한다. 머리글이 있는 4행 7열 표를 매번 새로 ⌘C로 복사한다. 메뉴바의 체크 표시를 기다린 뒤 ⌘V로 붙여넣는 경우와 기다리지 않고 즉시 붙여넣는 경우를 구분한다. 붙여넣기 시점의 원본 HTML과 `text/markdown`, 저장한 노트의 머리글·구분줄·28개 셀, 다시 연 화면을 대조한다. 체크 표시와 실제 클립보드 기록 시각은 다를 수 있다. 빈 머리글 표와 데이터 문단이 갈라지면 실패다.
+- **Excel 안의 복사·잘라내기**는 시험용 통합문서에서 자동 변환을 켠 경우와 먼저 끈 경우를 나눠 확인한다. 붙여넣은 셀의 수식과 코드의 앞자리 0, 입력값을 바꾼 뒤의 재계산 결과, 잘라낸 원래 위치를 저장 후 다시 확인한다. 원본 HTML이나 Excel 전용 형식이 남아 있다는 사실만으로 수식을 유지했다고 판단하지 않는다.
 - **실제 붙여넣기 완료 조건**: 자동 변환·writer·Chromium 형식을 수정할 때 실제 Excel 복사본 또는
   같은 형식의 합성 입력으로 Obsidian 일반 붙여넣기와 Notion/Excel의 표 붙여넣기를 확인한다.
   최소 3행×2열의 값·한글·이모지·셀 안 줄바꿈, 빈 표와 본문 분리 없음, HTML 보존을 비교한다.
@@ -344,8 +350,8 @@ Markdown 에디터도 HTML을 우선할 수 있다. Obsidian 1.13.7에서는 `te
   표 루트(`표`,`dataset`,`table`…)·행 태그가 알려진 것). **이 가드를 느슨하게 풀지 말 것.**
 - **수식 XML의 직접 참조값은 같은 통합문서 static A1 reference만 보강한다 (2026-07-21)**:
   `formula_export.py`의 formula cell(수식 셀)은 현재 결과·A1/R1C1에 더해, formula text에 명시된
-  같은 시트·다른 시트 A1 셀/범위의 현재 값을 `<참조범위><참조셀>`로 중첩한다. 공개판의 직접 참조 복사는
-  선택값과 수식, 직접 참조값이 연속 두 번 일치해야 성공한다. Mac 0.6.8과 Windows 0.3.9의 수식 메뉴와 단축키는 계산 경로를 한 번만 읽는다. Excel
+  같은 시트·다른 시트 A1 셀/범위의 현재 값을 `<참조범위><참조셀>`로 중첩한다. Mac 0.6.7과 Windows 0.3.7의 직접 참조 복사는
+  선택값과 수식, 직접 참조값이 연속 두 번 일치해야 성공한다. Mac 0.6.8·0.6.9와 Windows 0.3.9의 수식 메뉴와 단축키는 계산 경로를 한 번만 읽는다. Excel
   `DirectPrecedents`는 다른 시트를 못 따라가고 `NavigateArrow`는 사용자 선택을 바꾸므로 쓰지 말 것 —
   UI를 건드리지 않는 보수적 A1 parser(파서)+range batch(범위 일괄 읽기)를 유지한다. `INDIRECT`·
   `OFFSET`·defined name(정의된 이름)·structured/3-D/external reference(구조화/3차원/외부 참조)는
@@ -533,7 +539,7 @@ Markdown 셀의 양끝 공백은 `markdown_table_to_rows`가 칸을 나눈 뒤 �
 
 - Mac에서 수식 참조를 방문할 순서는 파이썬 작업 스레드가 정한다. `start_batched_read`가 메인 실행 루프에서 Excel 호출, 클립보드 변경 확인, 최종 기록과 메뉴 복구를 맡는다. 직접 연결에서는 순차로 읽는다. 개인 스크립트 연결에서는 같은 통합문서·시트·선택을 확인하는 독립 요청을 최대 4건씩 함께 보낸다. 요청 하나는 최대 16개 범위와 2,048개 위치다. 입력·제목·서식 묶음마다 20초까지 응답을 기다린다. 계산 경로를 한 번만 읽는다. 선택이 바뀌거나 겹친 값이 다르면 재시도 없이 중단한다. 각 읽기 전후와 기록 직전의 취소를 `tests.test_formula_cancel_action_macos`로 확인한다.
 - 개인 스크립트로 한 셀의 계산 근거를 복사할 때 직접 참조가 16셀 이내이고 참조 범위가 서로 겹치거나 합쳐지지 않으면 직접 참조값과 첫 단계 입력을 함께 요청할 수 있다. 두 응답의 값과 자료형을 대조하고 직접 참조가 실패한 셀의 입력은 버린다. 숫자 서식과 주변 제목은 계산 경로가 정해진 뒤 함께 요청한다. 제목을 찾는 위치의 상한과 개인정보 필터는 유지한다.
-- Mac 0.6.8과 Windows 0.3.9 모두 수식 메뉴와 단축키로 계산 근거를 한 번만 추적한다. 선택·클립보드 변경 검사는 유지한다. 계산 근거 복사에서 Windows의 `snapshot_stable`은 Excel의 계산 상태가 `done`이었다는 뜻으로 해석한다. 처음 읽은 뒤 편집되거나 다시 계산된 값을 모두 감지할 수는 없다.
+- Mac 0.6.8·0.6.9와 Windows 0.3.9 모두 수식 메뉴와 단축키로 계산 근거를 한 번만 추적한다. 선택·클립보드 변경 검사는 유지한다. 계산 근거 복사에서 Windows의 `snapshot_stable`은 Excel의 계산 상태가 `done`이었다는 뜻으로 해석한다. 처음 읽은 뒤 편집되거나 다시 계산된 값을 모두 감지할 수는 없다.
 - 첫 단계에서 직접 참조값을 확인하지 못해 제외한 입력도 실제로 요청했으면 96개 범위·200셀 한도에 포함한다. 실패한 셀은 다시 요청하지 않는다. `tests.test_excel_flow_direct_macos`에서 기준 수식 조회 횟수, 선택 변경, 읽기 실패, 한도와 새 복사의 값·서식을 확인한다.
 - `_axis_plan`은 같은 행이나 열에 걸친 사각형을 먼저 골라낸다. 작은 표는 한 번에 읽는다. Mac의 `_context_batches`는 동시에 보낼 수 있는 여유가 있으면 주변 사각형을 함께 요청한다. 나머지는 `_captions`가 표의 경계나 단위 등을 판별할 때 필요한 영역만 모아 요청한다. 한 번의 복사에서 시트별 좌표로 정리한 문구를 재사용하고, 단위 적용 여부는 각 셀의 항목과 서식에 따라 판단한다. 추가 조회가 실패하면 이미 처리한 셀도 같은 영역에 걸쳐 있으면 제목을 비운다. `test_failed_shared_corner_also_invalidates_previously_resolved_titles`와 `test_axis_first_reuses_headings_and_only_adds_missing_rectangles`로 확인한다.
 - 단일 셀에서는 수식·값·선택 확인을 묶어 읽는다. 값과 수식이 섞인 범위의 `has formula`가 거짓으로 나와도 개별 수식을 빠뜨리지 않도록 `formula2`와 값의 배열을 대조한다. 여러 시트에서 셀별로 직접 읽은 식·값·백분율과 비교한다. 서로 떨어진 범위의 숫자 서식이 다르면 원래 사각형별로 확인한다. 날짜 형식 판별에 `current date`를 호출하면 개인 스크립트에서 응답을 기다리다 멈춘 사례가 있어 날짜 타입 자체와 대조한다.
@@ -571,7 +577,8 @@ Markdown 셀의 양끝 공백은 `markdown_table_to_rows`가 칸을 나눈 뒤 �
 - Obsidian 원문 보기에서 복사한 Markdown 표에 HTML까지 있으면 원본을 유지한다. Windows Excel이 일반 `<br>`을 새 행으로 해석한 사례가 있다. 같은 표를 메모장에 붙여 다시 복사하면 Tabledown이 셀 내부 줄바꿈 표시를 추가한다. 두 경우 모두 Excel에서 저장된 행 수와 다음 행의 위치를 비교한다.
 
 ### 회귀 방지 테스트 (변환 로직 수정 후 반드시 통과)
-`tests/test_native_excel_clipboard.py`, `tests/test_copy_as_markdown_macos.py`, `windows/tests/test_excel_markdown.py`에서 Excel 원본을 쓰지 않는 경로와 명시적 Markdown 복사를 따로 검사한다. Windows 네이티브 클립보드와 트레이는 Windows에서 검증한다.
+- `tests/test_native_excel_clipboard.py`에서 공유 변환기의 기본 Excel 보호와 Mac 0.6.9의 자동 변환을 구분한다. `test_watcher_converts_excel_once_and_keeps_html_and_web_markdown`은 독립 클립보드에서 HTML 원본·Excel 전용 형식·Markdown·생성 표식과 중복 기록 방지를 확인한다. `test_excel_html_still_respects_single_table_limits_and_existing_markdown`은 최소 크기와 기존 Markdown 보존을 확인한다.
+- `tests/test_copy_as_markdown_macos.py`에서 Mac의 명시적 마크다운 복사를, `windows/tests/test_excel_markdown.py`에서 Windows의 Excel 원본 보호와 명시적 복사를 확인한다. Windows 네이티브 클립보드와 트레이는 Windows에서 검증한다.
 
 `scripts/run_test_matrix.py` 의 converter 테스트군:
 - `html_table_with_markdown_text_preserved` → 불변식 1
@@ -682,7 +689,7 @@ fallback 을 지킬 것(`register()`/`start()` 가 False 를 돌려줄 뿐 예�
 단축키가 백그라운드 통합문서의 마지막 선택을 복사하던 개인정보 문제다. 확인할 수 없으면(None) 예전처럼 실행한다.
 메뉴 항목에는 적용하지 않는다(명시적 선택이고, Windows는 트레이 클릭 때 foreground가 트레이 창이 됨). 권한은 필요 없다.
 
-Mac 0.6.7과 0.6.8의 수식 XML 복사 단축키는 Control과 쉼표(`,`)다(2026-12-02). 메뉴 막대에 `⌃,`를 표시한다. macOS 0.6.5 배포판은 `⌃⌘E`를 쓴다.
+Mac 0.6.7~0.6.9의 수식 XML 복사 단축키는 Control과 쉼표(`,`)다(2026-12-02). 메뉴 막대에 `⌃,`를 표시한다. macOS 0.6.5 배포판은 `⌃⌘E`를 쓴다.
 
 2026-12-28 iMac에서 수식 없는 셀을 선택해 `⌃,`를 누르고 안내 창을 닫자 Excel만 보이는데도 단축키가 차단됐다. System Events는 Excel이 전면이라고 보고했지만 `NSWorkspace`는 Tabledown을 전면 앱으로 보고했고 Excel의 `isActive()`도 거짓이었다. 텍스트 편집기에서 같은 단축키를 눌러 차단 안내를 닫았을 때도 입력이 돌아오지 않았다.
 

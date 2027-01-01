@@ -55,15 +55,7 @@ def has_generated_marker(pb=None) -> bool:
 
 def read_clipboard() -> dict:
     pb = NSPasteboard.generalPasteboard()
-    # Even a byte-identical rewrite ends Excel's native copy/cut operation.
-    # Identify the producer before asking Office to render delayed formats.
     types = set(map(str, pb.types() or ()))
-    if any(kind.casefold().startswith("com.microsoft.excel.biff") for kind in types):
-        return {"native_excel": True}
-    if "com.microsoft.appbundleid" in types:
-        source = pb.stringForType_("com.microsoft.appbundleid")
-        if str(source or "").strip("\0").casefold() == "com.microsoft.excel":
-            return {"native_excel": True}
     result = {"generated": True} if has_generated_marker(pb) else {}
     for key, kind in (("html", NSPasteboardTypeHTML), ("text", NSPasteboardTypeString)):
         value = pb.stringForType_(kind)

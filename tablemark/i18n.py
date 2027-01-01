@@ -164,22 +164,23 @@ TRANSLATIONS, t = catalog({
     "welcome.intro": ("Tabledown 이 메뉴바에서 실행 중입니다 — 화면 오른쪽 위의 표 모양 아이콘을 찾아보세요.",
                       "Tabledown is running in your menu bar — look for the table icon near the top-right of your screen."),
     "help.message": (
-        "Excel에서 한 범위를 선택하고 Cmd+C 없이 메뉴에서 복사하세요.\n\n"
-        "• 마크다운 복사로 표시값과 줄바꿈을 노트에 옮깁니다.\n"
+        "Excel·Google Sheets·웹 표를 ⌘C로 복사하고 메뉴바에 체크 표시가 뜨면 ⌘V로 붙여넣으세요.\n"
+        "Excel 안에서 수식이나 앞자리 0을 유지하거나 셀을 옮길 때는 복사 전에 ‘Tabledown 사용’(⌘⌃T)을 끄세요. 변환 후에는 값만 붙거나 잘라내기가 취소될 수 있습니다.\n\n"
+        "• Excel에서 범위만 선택하고 ‘마크다운 복사’를 눌러도 됩니다.\n"
         "• XML 변환 복사(⌘⌃X)는 표시값, 빈칸, 병합 구조와 출처를 담습니다.\n"
         "• 수식과 계산 근거를 XML로 복사(⌃,)는 현재 값, 수식, 직접 참조값과 계산 상태를 담습니다. "
         f"{FLOW_HELP_KO}\n\n"
         "큰 표는 수십 초 걸릴 수 있습니다. 체크 표시가 뜨면 XML 전체를 붙여넣으세요. 복사 중 새 클립보드 내용은 보호됩니다.\n\n"
         "‘그룹·분류 빈칸 채우기’는 자동 Markdown과 일반 XML에 적용됩니다. "
-        "Google Sheets·웹 표와 Markdown 사이의 자동 변환은 ‘Tabledown 사용’(⌘⌃T)으로 켜고 끕니다. 사선 아이콘은 일시정지 상태입니다.",
-        "Select a single Excel range and use the menu without pressing Cmd+C.\n\n"
-        "• Copy Markdown preserves displayed values and line breaks.\n"
+        "아이콘에 사선이 보이면 자동 변환이 꺼진 상태입니다.",
+        "Copy a table from Excel, Google Sheets or the web with ⌘C. Paste with ⌘V when the menu bar checkmark appears.\n"
+        "To keep formulas or leading zeros, or to move cells in Excel, turn off Use Tabledown (⌘⌃T) before copying or cutting. Conversion can turn formulas into values or cancel a cut.\n\n"
+        "• You can also select an Excel range and choose Copy Markdown without pressing ⌘C.\n"
         "• Copy as XML (⌘⌃X) includes displayed values, blanks, merges and source addresses.\n"
         "• Copy formulas and inputs as XML (⌃,) includes current values, formulas, direct inputs and calculation status. "
         f"{FLOW_HELP_EN}\n\n"
         "Large ranges can take tens of seconds. Paste the full XML after the checkmark appears. A newer copy cancels the export.\n\n"
         "Fill group and category blanks applies to automatic Markdown conversion and regular XML. "
-        "Use Tabledown (⌘⌃T) toggles automatic conversion between Markdown and tables from Google Sheets or the web. "
         "A slash on the icon means conversion is paused.",
     ),
 })

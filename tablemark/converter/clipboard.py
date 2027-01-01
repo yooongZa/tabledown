@@ -29,11 +29,11 @@ def markdown_paste_block(markdown: str) -> str:
     return "\n" + markdown.strip() + "\n"
 
 
-def convert_clipboard(content, fill_blanks, *, drop_key, rendered_formats, log=None):
-    if content.get("generated") or content.get("native_excel"):
+def convert_clipboard(content, fill_blanks, *, drop_key, rendered_formats, log=None, protect_excel=True):
+    if content.get("generated"):
         return None
     html, text = content.get("html", ""), content.get("text", "")
-    if html and is_excel_html(html):
+    if protect_excel and (content.get("native_excel") or (html and is_excel_html(html))):
         return None
     has_table = bool(html) and "<table" in html.lower()
     if text and is_markdown_table(text, strict=not has_table):

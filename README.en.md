@@ -2,35 +2,41 @@
 
 <img src="assets/generated/tablemark_app_1024.png" width="80" alt="Tabledown icon">
 
-**Select a range in Excel and choose Copy Markdown in Tabledown.** Paste it into a chat or note with rows and columns intact. For Google Sheets and web tables, turn on automatic conversion and copy as usual.
+**On Mac 0.6.9, copy an Excel table with ⌘C to convert it to Markdown automatically.** When the checkmark appears in the menu bar, press ⌘V in Obsidian or an AI chat. No Obsidian plugin is required.
 
-**To check a total**, select its cell in desktop Excel and choose **Copy formulas and inputs as XML**. Tabledown follows formulas up to five levels across sheets in the same workbook. Review the result before sharing it. It can include data from hidden sheets and cells outside your selection.
+**If you plan to paste back into Excel on Mac 0.6.9, turn off Use Tabledown (`⌘⌃T`) before copying or cutting.** After conversion, Excel may paste values in place of formulas, drop leading zeros from codes, or cancel a cut.
+
+On Mac 0.6.7, Mac 0.6.8 and Windows 0.3.9, select a range in Excel and choose **Copy Markdown** to send a table to a note. Both platforms can automatically convert tables from Google Sheets and the web.
+
+**To check a total** on Mac 0.6.8, Mac 0.6.9 or Windows 0.3.9, select its cell in desktop Excel and choose **Copy formulas and inputs as XML**. Tabledown follows formulas up to five levels across sheets in the same workbook. Review the result before sharing it. It can include data from hidden sheets and cells outside your selection.
 
 [한국어](README.md) · English · [Website](https://tabledown.lazinessisthemotherof.dev/en/) · [Excel guide](https://tabledown.lazinessisthemotherof.dev/en/guides/excel-table-to-markdown/) · [Install the Excel analysis skill for Codex](#codex-excel)
 
 ## Download
 
-[Mac 0.6.8](https://github.com/yooongZa/tabledown/releases/tag/v0.6.8) and [Windows 0.3.9](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9) copy large tables faster and show progress and completion while you work in another app.
+The DMG link points to the [latest public release on GitHub](https://github.com/yooongZa/tabledown/releases/latest). Store and GitHub versions can differ. For automatic conversion from Excel, check that you have Mac **0.6.9**. [Windows 0.3.9](https://github.com/yooongZa/tabledown/releases/tag/windows-v0.3.9) leaves Excel’s copy and cut operations intact.
 
 | Platform | Store | Direct download |
 | --- | --- | --- |
 | macOS 15 or later · Apple Silicon | [Mac App Store](https://apps.apple.com/app/id6768205551) | [DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg) |
 | Windows 10/11 · x64 | [Microsoft Store](https://apps.microsoft.com/detail/9NGS4C0N2Z6L) | [Windows ZIP](https://github.com/yooongZa/tabledown/releases/download/windows-v0.3.9/Tabledown-Windows-portable-0.3.9.zip) |
 
-Store updates may take time to appear. For macOS 12–14, download [Mac 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7).
+For macOS 12–14, download [Mac 0.6.7](https://github.com/yooongZa/tabledown/releases/tag/v0.6.7). On macOS 15 or later, you can choose [Mac 0.6.8](https://github.com/yooongZa/tabledown/releases/tag/v0.6.8) to keep Excel excluded from automatic conversion.
 
-On Mac, open the DMG and drag the app into Applications. The download is signed with Developer ID and notarized by Apple.
+On Mac, open the DMG and drag the app into Applications. See the [changelog](CHANGELOG.md) for signing, notarization and release status by version.
 
 On Windows, quit any running copy of Tabledown, extract the ZIP and run `Tabledown-Windows.exe`. The portable ZIP requires no Python installation or certificate. Windows may show an unknown publisher warning because the executable has no commercial code signature. For the optional self-signed MSIX, see the [Windows guide](windows/README.md).
 
 ## Copying tables
 
-When copying Markdown or XML from Excel, wait for **Copied** before pasting. Pasting earlier may insert the previous clipboard contents.
+For automatic conversion on Mac, wait for the **checkmark** in the menu bar. When copying Markdown or XML via a menu or shortcut, wait for **Copied** before pasting. Pasting earlier may insert the previous clipboard contents.
 
 | Task | How to copy |
 | --- | --- |
-| Keep formulas when moving cells in Excel | Copy or cut as usual. Tabledown leaves recognized Excel clipboard data untouched. |
-| Send Excel values to notes or AI | Select a range, choose **Copy Markdown** from the menu bar or tray, and wait for the copy to finish before pasting. No prior copy is needed. This works even with automatic conversion off. |
+| Convert an Excel table automatically (Mac 0.6.9) | Turn on **Use Tabledown** and copy a table with at least two rows and two columns. Paste when the checkmark appears. |
+| Copy or cut within Excel (Mac 0.6.9) | Turn off conversion with `⌘⌃T`. Once the icon shows a slash, copy or cut from the original range. If conversion already ran, copy again. Use the same shortcut to resume conversion after pasting into Excel. |
+| Copy or cut within Excel (Mac 0.6.7, Mac 0.6.8, Windows 0.3.9) | Copy or cut as usual. Tabledown leaves recognized Excel clipboard data untouched. |
+| Copy Excel values as Markdown from the menu | Select a range and choose **Copy Markdown** from the menu bar or tray. No prior copy is needed. This works even with automatic conversion off. |
 | Send Google Sheets or web tables as Markdown | Copy the table, wait briefly, then paste. If the destination prefers HTML, use Paste as Plain Text. |
 | Paste Markdown into Excel | Copy the Markdown source, wait briefly for conversion, then paste into the first cell. |
 
@@ -40,7 +46,7 @@ When copying Markdown or XML from Excel, wait for **Copied** before pasting. Pas
 
 ## Share Excel tables with AI
 
-In the Excel desktop app, select **one rectangular range including headings and item names**, then choose an XML copy command. You do not need to copy first. Paste the complete XML into your preferred AI yourself.
+In the Excel desktop app, select **one rectangular range including headings and item names**, then use an XML menu command or shortcut. This works with automatic conversion off and requires no prior copy. Paste the complete XML into your preferred AI yourself.
 
 For example, if a formula on the Summary sheet directly references `Sales!B2`, the formula XML includes the value of that cell. Review the referenced values before pasting them into a chat.
 
@@ -49,7 +55,7 @@ For example, if a formula on the Summary sheet directly references `Sales!B2`, t
 | General XML | Displayed values, blanks, merge structure, and source | `⌘⌃X` | `Ctrl+Alt+X` |
 | Formula XML | Current values, formulas, references, calculation state and inputs | `⌃,` (Control + comma) | `Ctrl+Alt+E` |
 
-On both platforms, **Copy formulas and inputs as XML** traces up to five levels in the same workbook. Review the XML before sharing. It can include values, formulas and headings outside the selection, even on hidden sheets.
+On Mac 0.6.8, Mac 0.6.9 and Windows 0.3.9, **Copy formulas and inputs as XML** traces up to five levels in the same workbook. On Mac 0.6.7, **Copy as XML with Formulas** includes only direct references. Review the XML before sharing. It can include values, formulas and headings outside the selection, even on hidden sheets.
 
 XML exports support up to **10,000 selected cells**, **5,000,000 cell-value characters**, and **10 MB of output**. Formula XML reads Excel’s current values without recalculating. Use general XML for displayed formatting and merge structure. Unsupported or unreadable references are marked as partial.
 
@@ -96,7 +102,7 @@ You can supply formula XML from the same workbook. If a path stops at a value, e
 
 ### Copying a calculation as XML
 
-Mac 0.6.8 and Windows 0.3.9 have three copy commands. Choose Copy Markdown, Copy as XML, or Copy formulas and inputs as XML. The last command includes direct references and the formulas behind them.
+Mac 0.6.8, Mac 0.6.9 and Windows 0.3.9 have three copy commands. Choose Copy Markdown, Copy as XML, or Copy formulas and inputs as XML. The last command includes direct references and the formulas behind them.
 
 1. Once Excel finishes calculating, select the cell or range containing the result formula. Tabledown traces the inputs once, so wait until the copy finishes before editing the workbook.
 2. Choose Copy formulas and inputs as XML in the Mac menu bar or Windows system tray. With Excel in front, press `⌃,` on Mac or `Ctrl+Alt+E` on Windows for the same result.
@@ -115,7 +121,7 @@ To trace the same selection as in the app, ask the skill to trace the formulas i
 
 ## Settings
 
-- **Conversion on/off:** `⌘⌃T` on Mac or `Ctrl+Alt+T` on Windows. A slash across the icon means conversion is off.
+- **Conversion on/off** — `⌘⌃T` on Mac or `Ctrl+Alt+T` on Windows. A slash across the icon means conversion is off. Conversion turns on each time you launch the app.
 - **Fill group and category blanks:** Off by default. Automatic Markdown fills merged column-group headings and left category columns; general XML fills left category columns. Original Excel cells, original HTML, and formula XML are unchanged.
 - **Language and startup:** Choose Korean or English and Open at Login. Windows startup support requires an installed MSIX package.
 
@@ -128,7 +134,7 @@ Category columns are inferred as those before the first body column with no blan
 
 ## Troubleshooting
 
-- **The original table pastes before conversion:** Check that Tabledown is enabled, then wait briefly after copying before pasting.
+- **An empty table appears above the data in Obsidian** — On Mac 0.6.9, pasting too early may give Obsidian the original Excel HTML. Undo the paste, wait for the checkmark, then paste again. If no checkmark appears, select the range in Excel and choose **Copy Markdown**.
 - **XML copying fails:** Select one rectangular Excel range. On Mac, allow Tabledown to access Excel in Automation settings when prompted. Basic table conversion needs no Accessibility or Input Monitoring permission.
 - **A large table takes too long or shows `###`:** Split the selection or widen the Excel columns. Large selections on Mac can take tens of seconds.
 
@@ -136,7 +142,7 @@ Markdown cannot represent colors, fonts, or merged-cell shapes. XML copying requ
 
 ### Connecting to an open Excel workbook on Mac
 
-Mac 0.6.8 lets you approve an Excel reader once. There is no separate download or manual file placement. Version 0.6.7 does not have this option. Skip setup if direct access works.
+If a menu command or shortcut cannot connect to Excel on Mac 0.6.8 or 0.6.9, approve the Excel reader once. No separate download or manual file placement is needed. Mac 0.6.7 does not have this option. Automatic conversion needs no connection setup.
 
 1. If Excel is open and Tabledown can’t connect directly, click **Set Up Excel Connection…** in the alert. You can also open the same window from **Tabledown → Settings → Excel Connection…** in the menu bar.
 2. Keep the suggested name and location and click **Approve and Save**. This saves one Excel reader AppleScript on your Mac. Use **View Script** to inspect the source first. If macOS requests access to Excel, review and allow it.

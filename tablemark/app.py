@@ -863,9 +863,11 @@ class TabledownApp(rumps.App):
             return True
 
     def _converted_clipboard(self, content):
+        # macOS converts Excel tables even though rewriting the pasteboard can
+        # end Excel's native copy/cut operation. Windows keeps the default guard.
         return convert_clipboard(
             content, bool(getattr(self, "fill_blanks", False)),
-            drop_key="drop_types", rendered_formats=RENDERED_TABLE_TYPES, log=log,
+            drop_key="drop_types", rendered_formats=RENDERED_TABLE_TYPES, log=log, protect_excel=False,
         )
 
 
