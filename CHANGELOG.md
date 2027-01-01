@@ -9,6 +9,12 @@
 
 ## [0.6.9] (macOS) - 2027-01-01
 
+### 공개와 심사 접수
+
+- 1월 1일 21시 59분(한국 시각)에 [Mac 0.6.9](https://github.com/yooongZa/tabledown/releases/tag/v0.6.9)를 GitHub Latest로 공개했다. 태그는 명세와 구현을 포함한 [3da2a09](https://github.com/yooongZa/tabledown/commit/3da2a0931feed2f16b6c2f40b8f366276a22f225)를 가리킨다. [최신 DMG](https://github.com/yooongZa/tabledown/releases/latest/download/Tabledown.dmg), 버전별 DMG, ZIP과 체크섬 파일을 로그인 없이 다시 내려받아 검증본과 대조했다. 양 언어 README의 다운로드 링크 검사도 통과했다.
+- Apple에서 0.6.9(빌드 0.6.53)의 검증 결과 `VALID`와 내부 TestFlight 그룹의 `IN_BETA_TESTING`을 확인했다. 0.6.8 심사를 취소한 뒤 기존 항목의 `REMOVED` 상태를 확인했다. 한국어·영어 설명과 심사 안내, 연결된 빌드를 확인하고 21시 59분에 0.6.9를 새로 제출했다. 22시 기준 심사 항목은 0.6.9 한 건으로 `WAITING_FOR_REVIEW`이며 승인 후 자동 공개로 설정했다. 한국·미국 Mac App Store 공개본은 0.6.7이었다.
+- 공개 파일로 DMG와 내부 앱, 복사본, ZIP 재추출본의 서명·공증 티켓·Gatekeeper 검사를 다시 통과했다. iMac에서도 최신 DMG와 ZIP을 다시 내려받아 체크섬과 공증을 확인했다. iMac에 설치된 앱은 교체하지 않았다.
+
 ### Excel 자동 변환 복구
 
 - Mac에서 Excel 표를 ⌘C로 복사하고 메뉴바의 체크 표시가 뜬 뒤 ⌘V를 누르면 Obsidian에 Markdown 표로 붙일 수 있다. 플러그인은 필요 없다. **Excel 안에서 수식, 코드의 앞자리 0, 잘라내기를 유지하려면 복사나 잘라내기 전에 ‘Tabledown 사용’(⌘⌃T)을 끈다.** 수식 XML과 마크다운 복사 메뉴는 자동 변환을 꺼도 사용할 수 있다. Windows는 0.3.9를 유지한다.
