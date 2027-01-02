@@ -71,7 +71,7 @@ Use $skill-installer to install https://github.com/yooongZa/tabledown/tree/main/
 
 For an existing installation, check your version first.
 
-- Version 1.3.0 uses the same folder. Ask Codex to compare the installed files with version 1.3.1 at the URL above and update `SKILL.md` and `scripts/export.py` while preserving local edits and `.venv`.
+- Versions 1.3.0 and 1.3.1 use the same folder. Ask Codex to compare the installed files with version 1.3.2 at the URL above and update `SKILL.md` and `scripts/export.py` while preserving local edits and `.venv`.
 - For version 1.2.0, install the new skill from the URL above. The previous skill remains installed as `tabledown-excel-analysis`. To keep only the new skill active, verify the installation and disable the previous skill in Codex.
 
 In a new conversation, attach an `.xlsx` or `.xlsm` file and ask a question.

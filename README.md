@@ -74,7 +74,7 @@ https://github.com/yooongZa/tabledown/tree/main/skills/analyze-xlsx-spreadsheet-
 
 이미 설치했다면 버전에 따라 업데이트하세요.
 
-- 1.3.0은 폴더 이름이 그대로입니다. Codex에 “위 주소의 1.3.1과 설치본을 비교하고, 직접 수정한 부분과 `.venv`는 보존하면서 `SKILL.md`와 `scripts/export.py`를 업데이트해 줘”라고 요청하세요.
+- 1.3.0과 1.3.1은 폴더 이름이 그대로입니다. Codex에 “위 주소의 1.3.2와 설치본을 비교하고, 직접 수정한 부분과 `.venv`는 보존하면서 `SKILL.md`와 `scripts/export.py`를 업데이트해 줘”라고 요청하세요.
 - 1.2.0은 위 주소로 새 스킬을 설치하세요. 이전 스킬은 `tabledown-excel-analysis`라는 이름으로 남습니다. 새 스킬만 쓰려면 설치를 확인한 뒤 Codex에서 이전 스킬을 끄세요.
 
 새 대화에 `.xlsx`나 `.xlsm` 파일을 첨부하고 궁금한 내용을 물어보세요.

@@ -3,7 +3,7 @@ name: analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown
 description: "Analyze saved Excel files (.xlsx, .xlsm) without editing them. Filter rows by a threshold, calculate inventory shortfalls, compare periods, rank items and compute shares. Check formulas and cached results. 엑셀에서 기준 미달인 항목을 골라 재고 부족분과 보충 수량을 합산하거나, 순위·비중·증감과 합계 수식·결과 저장 여부를 확인할 때 쓴다. Read selected ranges as Markdown or formula XML. Convert CSV, TSV and pasted rows to Markdown."
 license: MIT
 metadata:
-  version: "1.3.1"
+  version: "1.3.2"
 ---
 
 # Tabledown Excel Analysis
@@ -38,6 +38,10 @@ python -I scripts/export.py headers orders.xlsx --sheet Orders --range B8:H12
 The default window starts at the reported top left or A1. Each window covers at most 32 rows by 64 columns and skips hidden rows and columns. Expect at most one candidate row with up to 64 characters per label. A title or a text record can look like a header. If `check_range` appears, the script found ambiguous rows and returned coordinates only. Use `headers --range` on the relevant part of that row to verify it. Inspect grouped headers one row at a time. Move the window for a second table or check cells listed in `shortened`. If two interpretations still change the answer, ask one focused question about the intended data.
 
 3. Choose the minimum rectangles needed for the question. Read a label or date column first to locate matching rows. Read nonadjacent columns separately and align them by original row or a verified key. For a comparison, check the period, units and coverage on both sheets. Exclude totals from detail sums. Do not generalize from a sample. Split large ranges at row boundaries and check for missing rows. If facts are unclear, state the gap.
+
+For English settlement reports, match labels such as `Online` and `Payout` to their row and column. Check month names and abbreviations such as `July` and `Jul` against the year and the actual or budget heading. Quote the original headings in the answer. A blank row or a row containing only hidden cells after a title can still leave the next row ambiguous.
+
+When a formula refers to more rows than you have read, separate the saved result from the portion you checked. State which ranges are missing. Criteria cells alone cannot establish the number of matching records or verify the total.
 
 ## Read values and formulas
 

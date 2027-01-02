@@ -185,8 +185,8 @@ Mac에서 마크다운이나 XML을 복사할 때 Excel에 처음 선택 범위�
 
 저장한 Excel 파일에 관해 질문하면 AI가 시트와 열을 찾아 필요한 범위를 고른다. 예를 들어 “어떤 품목의 매출이 가장 많이 늘었고, 올해 합계는 어떻게 계산했어?”라고 물으면 품목과 두 해의 매출을 비교하고 합계 셀의 수식을 확인한다. 사용자는 셀 주소나 출력 형식을 미리 지정할 필요가 없다.
 
-- Codex에 [Tabledown Excel 분석 1.3.1](../skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)을 [설치](../README.md#codex-excel)하면 모델이 새 대화에서 `analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`를 자동으로 선택할 수 있다. 모델이 다른 도구를 고를 수도 있다. 이 스킬을 지정하려면 질문 앞에 `$analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`를 붙인다. 새 통합문서를 만들거나 기존 파일을 편집하는 작업은 지원하지 않는다.
-- [Agensi의 Tabledown Export 1.1.1](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml)은 연결한 에이전트가 마켓에서 불러온다. Codex에 직접 설치하는 과정과 독립적이다. 두 배포본의 `scripts/export.py`는 동일하다.
+- Codex에 [Tabledown Excel 분석 1.3.2](../skills/analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown/SKILL.md)를 [설치](../README.md#codex-excel)하면 모델이 새 대화에서 `analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`를 자동으로 선택할 수 있다. 모델이 다른 도구를 고를 수도 있다. 이 스킬을 지정하려면 질문 앞에 `$analyze-xlsx-spreadsheet-data-and-formulas-with-tabledown`를 붙인다. 새 통합문서를 만들거나 기존 파일을 편집하는 작업은 지원하지 않는다.
+- [Agensi의 Tabledown Export 1.1.2](https://www.agensi.io/skills/tabledown-excel-to-markdown-and-formula-xml)는 연결한 에이전트가 마켓에서 불러온다. Codex 설치와 별도로 배포한다. Agensi 공개본과 Codex용 1.3.2는 같은 `scripts/export.py`를 쓴다. 수식의 계산 경로를 추적하는 스킬은 별도다.
 
 1. 사용자가 시트와 범위를 모두 지정하면 그대로 읽는다. 시트만 지정하면 해당 시트에서 머리글을 찾는다. 시트가 정해지지 않았을 때는 `sheets`로 표시된 워크시트의 이름과 파일에 기록된 범위를 한 번에 최대 50개씩 조회한다. 숨긴 시트는 개수만 알려 준다. 파일에 기록된 범위는 비어 있거나 실제 데이터 범위와 다를 수 있다.
 2. AI가 질문과 관련 있는 시트를 골라 `headers`로 머리글 후보와 셀 주소를 확인한다. 기본 시작점은 파일에 기록된 범위의 왼쪽 위 셀이고, 위치 정보가 없으면 A1이다. 한 번에 최대 32행·64열을 살펴보고 숨긴 행과 열은 건너뛴다. 후보는 최대 한 행, 셀당 64자까지 보여 주고 줄인 주소를 표시한다. 표 제목이나 본문이 머리글로 추정될 수 있다. 한 칸짜리 제목과 다음 행을 구분하기 어려우면 `check_range`에 확인할 주소만 담는다. AI는 `--range`로 필요한 위치를 좁혀 여러 줄의 머리글을 한 행씩 확인하거나 두 번째 표를 찾는다.

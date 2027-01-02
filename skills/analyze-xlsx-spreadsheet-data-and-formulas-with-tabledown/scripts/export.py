@@ -240,7 +240,7 @@ def header_candidates(sheet, area):
         if any(c.row != i or not area.left <= c.column <= area.right for c in cells):
             raise ExportError("A cell has an inconsistent worksheet address.")
         if not cells:
-            single = False
+            # Blank or hidden-only rows cannot turn a possible record into a header.
             continue
         if not all(c.data_type in ("s", "d") or
                    (type(c.value) is int and 1900 <= c.value <= 2100) for c in cells):

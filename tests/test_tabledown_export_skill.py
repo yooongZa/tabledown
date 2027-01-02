@@ -244,6 +244,25 @@ class ExportSkillTests(unittest.TestCase):
                 else:
                     self.assertEqual(report["header_candidates"], [{"A1": "name", "C1": "region"}])
 
+    def test_sparse_label_stays_ambiguous_across_empty_and_hidden_cells(self):
+        source = self.root / "gap.xlsx"
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                book = Workbook()
+                sheet = book.active
+                sheet["A1"] = "Name"
+                if hidden:
+                    sheet["C2"] = "Hidden"
+                    sheet.column_dimensions["C"].hidden = True
+                sheet["A3"], sheet["B3"] = "Maya", PRIVATE
+                book.save(source)
+                args = ("headers", source, "--sheet", sheet.title)
+                report = self.preview(*args)
+                self.assertEqual(report["header_candidates"], [])
+                self.assertEqual(report["check_range"], "A3:B3")
+                self.assertNotIn(PRIVATE, str(report))
+                self.assertEqual(self.preview(*args, "--range", "A3")["header_candidates"], [{"A3": "Maya"}])
+
     def test_sheet_default_hidden_rows_do_not_appear_in_preview(self):
         source = self.root / "hidden.xlsx"
         book = Workbook()
