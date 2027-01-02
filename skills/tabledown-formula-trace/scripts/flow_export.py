@@ -11,6 +11,7 @@ from flow_context import (
     _BASIS,
     _CHANNEL,
     _CHANNEL_TITLE,
+    _EN_MONTHS,
     _MONEY,
     _UNIT,
     NEAR,
@@ -26,6 +27,7 @@ from flow_context import (
     point,
 )
 from graph import MAX_EDGES, _split, links, named_reference, trace, whole_axis
+from matches import FILTER_FUNCTIONS
 from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils.cell import quote_sheetname
@@ -168,7 +170,15 @@ def describe(book, targets, depth, limit, *, selection=False, captions=None):
             evidence and any("unresolved" in ref for ref in node.get("references", []))
         ):
             matched, evidence, check = (), {}, {}
-        if scope == "일치행만" and not matched:
+        # A large range can be omitted before row projection, leaving only
+        # the criteria. Preserve a separate stale-result check if available.
+        limited_filter = (
+            not selection and scope is None and inputs and not check
+            and node.get("functions") and node["functions"][0] in FILTER_FUNCTIONS
+            and any(ref.get("unresolved") in {"range_limit", "node_limit", "edge_limit"}
+                    for ref in node.get("references", ()))
+        )
+        if (scope == "일치행만" and not matched) or limited_filter:
             scope = "일부입력"
             issues.append("partial_input_set")
         steps.append(
@@ -291,7 +301,13 @@ def search(book, sheet, query, area=None):
     title = book.sheets.get(sheet.casefold())
     if not title:
         raise ValueError("unknown_worksheet")
-    terms = list(dict.fromkeys(_normal(t) for t in query.split()))
+
+    def search_term(word):
+        term = _normal(word)
+        number = _EN_MONTHS.get(term.removesuffix("."))
+        return f"{number}월" if number else term
+
+    terms = list(dict.fromkeys(search_term(t) for t in query.split()))
     if not 1 <= len(terms) <= 8 or len(query) > 120:
         raise ValueError("use_one_to_eight_short_terms")
     raw_terms = terms
@@ -303,11 +319,18 @@ def search(book, sheet, query, area=None):
     get = _label_reader(book)
     rows, cols = defaultdict(int), defaultdict(int)
     full = (1 << len(terms)) - 1
+    month_query = any(months(t) for t in raw_terms)
 
     def bits(value):
         norm = _normal(value)
-        if re.match(r"^(?:19|20)\d{2}[-./]", value):
-            norm += " " + " ".join(f"{m}월" for m in months(value))
+        if month_query:
+            # Search inside existing captions such as "Sales Jul" without
+            # treating a free-form phrase as a period for reference checks.
+            aliases = months(value)
+            for word in re.findall(r"\b[a-z]{3,9}\b", value.casefold()):
+                if number := _EN_MONTHS.get(word):
+                    aliases.add(number)
+            norm += " " + " ".join(f"{m}월" for m in aliases)
         return sum(1 << i for i, term in enumerate(terms) if term.search(norm))
 
     # A sheet about margins may contain the original amounts and other ratios.
@@ -335,7 +358,7 @@ def search(book, sheet, query, area=None):
                 rows[r + i] |= mask
             for i in range(NEAR + 1):
                 cols[c + i] |= mask
-    matches, checked, partial = [], 0, False
+    matches, checked, reason = [], 0, None
     for (name, coord), cell in book.cells.items():
         if name != title or not (cell.formula or cell.kind == "number"):
             continue
@@ -348,7 +371,7 @@ def search(book, sheet, query, area=None):
             continue
         checked += 1
         if checked > 12000:
-            partial = True
+            reason = "scan_limit"
             break
         labels = (
             book.labels.get((title, coord), ())
@@ -392,7 +415,7 @@ def search(book, sheet, query, area=None):
             if not basis:
                 continue
         if len(matches) >= 24:
-            partial = True
+            reason = "match_limit"
             break
         matches.append(
             dict(
@@ -405,7 +428,10 @@ def search(book, sheet, query, area=None):
             matches[-1]["display_unit"] = "%"
         if basis:
             matches[-1]["ratio_basis"] = basis
-    return dict(sheet=title, matches=matches, partial=partial)
+    result = dict(sheet=title, matches=matches, partial=reason is not None)
+    if reason:
+        result["partial_reason"] = reason
+    return result
 
 
 def _ids(item, key):
@@ -428,8 +454,6 @@ def _relink(book, key, cell, linked, scope, budget):
     allowed = []
     parts = links(book, key, cell, validating_flow=True)
     if scope in ("일치행만", "일부입력"):
-        from matches import FILTER_FUNCTIONS
-
         if not parts.functions or parts.functions[0] not in FILTER_FUNCTIONS:
             raise ValueError("invalid_filtered_formula")
     for token, ref in parts.references.items():

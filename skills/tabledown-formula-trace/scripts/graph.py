@@ -354,7 +354,7 @@ def trace(book: Book, addresses, depth=16, limit=300, *, focus=False, selection=
         node["issues"] = list(dict.fromkeys(issues))
         nodes[display] = node
 
-    cycles = _cycles(edges, nodes)
+    cycles = _cycles(edges, nodes, used_by)
     problems = Counter(issue for n in nodes.values() for issue in n["issues"])
     targets = list(map(address_of, roots))
     differences = []
@@ -445,9 +445,9 @@ def _error_paths(targets, nodes, edges):
     return paths
 
 
-def _cycles(edges, nodes):
-    """Iterative DFS. A repeated input outside the active path is not a cycle."""
-    done, active, found = set(), {}, []
+def _cycles(edges, nodes, used_by):
+    """Keep example paths, then find every cyclic cell using reverse finish order."""
+    done, active, found = {}, {}, []
     for first in nodes:
         if first in done:
             continue
@@ -458,21 +458,42 @@ def _cycles(edges, nodes):
             child = next(children, None)
             if child is None:
                 stack.pop()
-                done.add(origin)
+                done[origin] = None
                 del active[origin]
-            elif child in active:
-                chain = [item[0] for item in stack[active[child]:]] + [child]
+                continue
+            if child in active:
                 if len(found) < 16:
-                    found.append(chain)
-                for name in chain:
-                    if "cycle" not in nodes[name]["issues"]:
-                        nodes[name]["issues"].append("cycle")
-                        nodes[name].pop("arithmetic_check", None)
-                        if nodes[name].pop("match_evidence", None):
-                            nodes[name]["selection"] = "possible_inputs_not_evaluated"
+                    found.append([item[0] for item in stack[active[child]:]] + [child])
             elif child not in done:
                 active[child] = len(stack)
                 stack.append((child, iter(edges[child])))
+    if not found:
+        return found
+
+    # A branch can re-enter a finished sibling in the same cycle. Back-edge
+    # paths alone miss that branch. Only mark strongly connected components.
+    seen = set()
+    for first in reversed(done):
+        if first in seen:
+            continue
+        component = [first]
+        seen.add(first)
+        for child in component:
+            for parent in used_by.get(child, ()):
+                if parent not in seen:
+                    component.append(parent)
+                    seen.add(parent)
+        if len(component) == 1 and first not in edges[first]:
+            continue
+        for name in component:
+            node = nodes[name]
+            if "cycle" not in node["issues"]:
+                node["issues"].append("cycle")
+            node.pop("arithmetic_check", None)
+            node.pop("exported_match_evidence", None)
+            if "selection" in node:
+                node.pop("match_evidence", None)
+                node["selection"] = "possible_inputs_not_evaluated"
     return found
 
 

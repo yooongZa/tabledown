@@ -26,6 +26,7 @@ from tablemark.converter.flow_context import (
     cycle_keys,
     flow_xml,
     infer_labels,
+    months,
     percent_format,
     point,
 )
@@ -340,6 +341,20 @@ class CalculationFlowTests(unittest.TestCase):
         self.assertFalse(any(h.role == "기간" for h in labels(data, "G5")))
         self.assertIn(Label("열", "B2", "04"), labels({"A2": "03", "B2": "04"}, "B4"))
         self.assertNotIn("8월", [h.text for h in labels({"A1": "기간", "A2": "8월", "A3": "7월"}, "A3")])
+
+    def test_english_periods_accept_headings_but_not_names_or_messages(self):
+        names = "January February March April May June July August September October November December"
+        for n, name in enumerate(names.split(), 1):
+            for caption in (name, name[:3].upper(), f"{name} 2026 Actual", f"2026-{name[:3]}"):
+                with self.subTest(caption=caption):
+                    self.assertEqual(months(caption), {n})
+                    labels = infer_labels(2, 2, lambda r, c: caption if (r, c) == (1, 2) else None)
+                    self.assertIn(Label("기간", "B1", caption), labels)
+        for caption in ("May John", "July Smith", "Mar 23 private", "Payout for John",
+                        "Payout password", "Payout note", "Janet", "Market"):
+            with self.subTest(caption=caption):
+                self.assertFalse(months(caption))
+                self.assertFalse(infer_labels(2, 2, lambda r, c: caption if (r, c) == (1, 2) else None))
 
     def test_comparison_caption_keeps_the_actual_heading_even_if_inputs_disagree(self):
         data = {"B2": "Y21. 실적", "D2": "Y21. 계획", "F2": "계획대비",
@@ -1321,6 +1336,28 @@ process.stdout.write(x.write(b, {type:'buffer', bookType:'xlsb'}));
                 )
             )
 
+    def test_overlapping_cycles_do_not_certify_the_later_branch(self):
+        self.write({"S": {"A2": "=B2+C2", "B2": "=A2", "C2": '=SUMIF(D2,"Paid",B2)',
+                          "D2": "Paid", "E2": "=1+1"}},
+                   {("S", pos): 0 for pos in ("A2", "B2", "C2")} | {("S", "E2"): 2})
+        saved = self.root / "cycle.xml"
+        saved.write_text(self.run_cli(self.book, "--cell", "S!A2", "--cell", "S!E2", "--xml"), encoding="utf-8")
+        for source in (self.book, saved):
+            args = (source, "--cell", "S!A2", "--cell", "S!E2")
+            data = json.loads(self.run_cli(*args))
+            by_cell = {n["cell"]: n for n in data["nodes"]}
+            xml = ET.fromstring(self.run_cli(*args, "--xml"))
+            by_addr = {c.get("주소"): c for c in xml.findall("셀")}
+            for addr in ("A2", "B2", "C2"):
+                node = by_cell["S!" + addr]
+                self.assertIn("cycle", node["issues"])
+                self.assertNotIn("match_evidence", node)
+                self.assertNotIn("arithmetic_check", node)
+                self.assertIsNone(by_addr[addr].get("검산"))
+                self.assertIsNone(by_addr[addr].get("일치입력"))
+            self.assertEqual(by_addr["E2"].get("검산"), "agrees")
+            self.assertNotIn("cycle", by_cell["S!D2"]["issues"])
+
     def test_blank_missing_cache_zero_and_cycle_are_separate(self):
         self.write({"S": {"A1": "=A2+A3+A4", "A2": 0, "A4": "=A1"}})
         root = self.xml("S!A1")
@@ -1601,6 +1638,72 @@ process.stdout.write(x.write(b, {type:'buffer', bookType:'xlsb'}));
         snap = self.root / "from-app.xml"
         self.run_cli(self.book, "--cell", f"{title}!B3:B10", "--xml", "--output", snap)
         self.assertEqual(candidates(snap), [f"'{title}'!B10"])
+
+    def test_english_payout_title_and_month_aliases_survive_xml(self):
+        self.write({"Report": {"A1": "Channel", "B1": "July 2026", "C1": "Jun",
+                                "B2": "Payout", "C2": "Net payout", "A3": "Online",
+                                "B3": "=C3", "C3": 654321}},
+                   {("Report", "B3"): 654321})
+        xml = self.xml("Report!B3")
+        self.assertIsNotNone(xml.find("참조월차이"))
+        saved = self.root / "payout.xml"
+        ET.ElementTree(xml).write(saved, encoding="utf-8")
+        for source in (self.book, saved):
+            for term, address in (("Jul", "B3"), ("7월", "B3"), ("June", "C3")):
+                found = self.run_cli(source, "--sheet", "Report", "--find", f"Online {term} payout")
+                self.assertNotIn("654321", found)
+                result = json.loads(found)
+                self.assertFalse(result["partial"])
+                self.assertNotIn("partial_reason", result)
+                self.assertEqual([row["cell"] for row in result["matches"]], ["Report!" + address])
+                self.assertIn("B2" if address == "B3" else "C2", result["matches"][0]["headings"])
+
+    def test_monthly_english_metrics_remain_searchable(self):
+        labels = ("Jan Fee", "Feb Fee", "Jan Net Payout", "Jan Commission",
+                  "Jan Cost", "Jan Profit", "Jan Rate", "Jan Units",
+                  "Sales Jul", "Feb Profit (USD)", "September Fees")
+        titles = {address(1, i): text for i, text in enumerate(labels, 2)}
+        row = {address(2, i): i for i in range(2, len(labels) + 2)}
+        self.write({"S": {"A1": "Channel", "A2": "Online", **titles, **row}})
+        for i, label in enumerate(labels, 2):
+            with self.subTest(label=label):
+                found = self.run_cli(self.book, "--sheet", "S", "--find", "Online " + label)
+                self.assertEqual([m["cell"] for m in json.loads(found)["matches"]], ["S!" + address(2, i)])
+
+    def test_find_distinguishes_result_limit_from_scan_limit(self):
+        def search():
+            return json.loads(self.run_cli(self.book, "--sheet", "S", "--find", "Payout"))
+
+        self.write({"S": {"A1": "Payout", **{f"A{i}": i for i in range(2, 27)}}})
+        result = search()
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["partial_reason"], "match_limit")
+        self.assertEqual(len(result["matches"]), 24)
+        self.write({"S": {"A1": "Payout", "A2": "Notes", **{f"A{i}": i for i in range(3, 12004)}}})
+        result = search()
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["partial_reason"], "scan_limit")
+        self.assertEqual(result["matches"], [])
+
+    def test_truncated_aggregate_exposes_conditions_without_confirming_rows(self):
+        self.write({"S": {"A1": "Online", "B1": "Paid",
+                           "C1": "=SUMIFS(C2:C3001,A2:A3001,A1,B2:B3001,B1)",
+                           "D1": "=A1+SUM(C2:C3001)"}},
+                   {("S", "C1"): 15000, ("S", "D1"): 15000})
+        raw = self.run_cli(self.book, "--cell", "S!C1", "--cell", "S!D1", "--xml")
+        saved = self.root / "partial.xml"
+        saved.write_text(raw, encoding="utf-8")
+        for result in (raw, self.run_cli(saved, "--xml")):
+            root = ET.fromstring(result)
+            self.assertEqual(root.get("추적상태"), "일부")
+            node = root.find("셀[@주소='C1']")
+            self.assertEqual(node.get("입력범위"), "일부입력")
+            self.assertIn("range_limit", node.get("누락"))
+            self.assertIn("partial_input_set", node.get("누락"))
+            self.assertEqual(len(node.get("입력").split()), 2)
+            for attr in ("검산", "일치입력", "검색행수", "일치행수"):
+                self.assertIsNone(node.get(attr))
+            self.assertIsNone(root.find("셀[@주소='D1']").get("입력범위"))
 
     def test_dates_match_korean_month_and_conflicts_need_review(self):
         from datetime import date

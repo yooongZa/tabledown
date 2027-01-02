@@ -20,6 +20,28 @@ MAX_LABEL = 64
 MAX_FLOW_BYTES = 2_000_000
 _INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _MONTH = re.compile(r"(?<!\d)(0?[1-9]|1[0-2])\s*월")
+_EN_MONTHS = {
+    spelling: i
+    for i, name in enumerate(
+        "january february march april may june july august september october november december".split(), 1
+    )
+    for spelling in (name, name[:3])
+}
+_EN_MONTHS["sept"] = 9
+_SETTLEMENT_METRIC = re.compile(
+    r"(?:(?:net|gross|approved|expected|online|offline) )?(?:payouts?|settlements?|commissions?)", re.I
+)
+_EN_METRIC = r"sales|cost|revenue|profit|income|price|quantity|amount|margin|total|units|tax|rate|expense|fee"
+_EN_COUNT_OR_RATIO = r"ratio|margin rate|percentage|quantity|qty|units|headcount|count"
+# A month prefix alone can also start a person's name or a message.
+_EN_MONTH_HEADING = re.compile(
+    r"(?:(?P<year>(?:19|20)\d{2})[ ./-]+)?(?P<month>[a-z]{3,9})\.?"
+    r"(?(year)|(?:[ ./-]+(?:19|20)\d{2})?)"
+    r"(?:\s+(?:actuals?|budget|forecast|plan|estimate|target|variance|ytd))?"
+    rf"(?:\s+(?:{_SETTLEMENT_METRIC.pattern}|{_EN_COUNT_OR_RATIO}|"
+    rf"(?:(?:net|gross|approved|total|operating) )?(?:{_EN_METRIC})(?: rate| amount)?))?",
+    re.I | re.ASCII,
+)
 _DATE_MONTH = re.compile(r"^(?:19|20)\d{2}[-./](0?[1-9]|1[0-2])(?:[-./]\d{1,2})?(?:[T ]\d{2}:\d{2}.*)?$")
 _YEAR_CODE = re.compile(r"Y\.(?:(?:19|20)?\d{2})", re.I)
 _MONTH_HEADING = re.compile(
@@ -29,7 +51,7 @@ _MONTH_HEADING = re.compile(
 )
 _PERIOD = re.compile(
     r"(?<!\d)(?:\d{2,4}\s*년|[1-4]\s*분기|[1-4]Q\b|Q[1-4]\b|20\d\d[-./]\d{1,2}\b)"
-    r"|^(?:상반기|하반기|연간|당월|전월|누계|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b",
+    r"|^(?:상반기|하반기|연간|당월|전월|누계)\b",
     re.I,
 )
 _BASIS = re.compile(
@@ -50,7 +72,7 @@ _NON_MONEY = re.compile(
     r"[률율](?:$|[\s(/（%％])|비중|구성비|수량|건수|판매량|출고량|주문량|"
     r"(?:주문|거래|고객|구매자|회원|가입자|방문자?|이용자|사용자|인원|직원|매장|점포|"
     r"거래처|상품|제품|계약|클릭|횟|건|일)\s*수(?:$|[\s(/（])|"
-    r"\b(?:ratio|margin rate|percentage|quantity|qty|units|headcount|count)\b",
+    rf"\b(?:{_EN_COUNT_OR_RATIO})\b",
     re.I,
 )
 _MONEY = re.compile(r"(?:억|백만|천|만)?원|억|KRW|USD", re.I)
@@ -83,7 +105,7 @@ _METRIC = re.compile(
     r"|수익|총계|합산|운임|요율|마진|할인|물류|판매|광고|자재|재료|잔액|재고|기여|공헌|비중|인건비|경비|이자|청구|차감"
     r"|판관비|통신비|개발비|연구비|마케팅비|프로모션|비율|건수|판매량|점유율|구성비|인원수"
     r"|외부몰|자사몰|온라인|오프라인|홈쇼핑|백화점|전사|합산|합계|소계|전체|총액"
-    r"|sales|cost|revenue|profit|income|price|quantity|amount|margin|total|units|tax|rate|expense|fee",
+    rf"|{_EN_METRIC}",
     re.I,
 )
 _PRIVATE = re.compile(
@@ -183,10 +205,15 @@ def _label(value: object) -> str:
     return text
 
 
+def _english_month(text):
+    heading = _EN_MONTH_HEADING.fullmatch(text)
+    return _EN_MONTHS.get(heading["month"].lower()) if heading else None
+
+
 def _period(text):
     if _MONTH.search(text):
         return bool(_MONTH_HEADING.fullmatch(text))
-    return bool(_PERIOD.search(text) or _YEAR_CODE.fullmatch(text))
+    return bool(_PERIOD.search(text) or _YEAR_CODE.fullmatch(text) or _english_month(text))
 
 
 def _column_role(text):
@@ -201,6 +228,8 @@ def _column_role(text):
     compact = text.replace(" ", "")
     if _CHANNEL.fullmatch(compact):
         return "그룹"
+    if _SETTLEMENT_METRIC.fullmatch(text):
+        return "항목"
     if _METRIC.search(compact) or _NON_MONEY.search(text) or re.fullmatch("PPL발생액", compact, re.I):
         return "항목"
     return ""
@@ -634,6 +663,8 @@ def cycle_keys(steps):
 
 
 def months(text):
+    if number := _english_month(text):
+        return {number}
     match = _DATE_MONTH.fullmatch(text)
     return {int(match[1])} if match else {int(m) for m in _MONTH.findall(text)}
 
